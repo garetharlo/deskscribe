@@ -111,11 +111,14 @@ def _month_activity(rows: list[dict[str, str]], month: str) -> dict[str, int]:
     return out
 
 
-def _sla_files(folder: Path | None, what: str = "settings", lang: str = "en") -> tuple[dict[str, list[Path]], list[str]]:
-    """{client: [files]} from the client line of each .toml file; unreadable files are listed as problems."""
+def _sla_files(folders, what: str = "settings", lang: str = "en") -> tuple[dict[str, list[Path]], list[str]]:
+    """{client: [files]} from the client line of each .toml file; unreadable files are listed as problems.
+    folders: one folder, a list of folders (the page adds one per remembered file), or None."""
     found: dict[str, list[Path]] = {}
     bad: list[str] = []
-    for p in sorted(folder.glob("*.toml")) if folder else []:
+    if not isinstance(folders, (list, tuple)):
+        folders = [folders] if folders else []
+    for p in (p for folder in folders for p in sorted(Path(folder).glob("*.toml"))):
         try:
             with open(p, "rb") as f:
                 client = tomllib.load(f).get("client")
@@ -171,8 +174,8 @@ def run(tickets, month: str, names_path, out_dir, hours=None, sla_dir=None, note
     names = leakcheck.read_names(names_path)
     _, rows = figures.load(tickets)  # a broken export stops everyone (raises)
     activity = _month_activity(rows, month)
-    sla_found, sla_bad = _sla_files(Path(sla_dir) if sla_dir else None, lang=lang)
-    brand_found, brand_bad = _sla_files(Path(branding_dir) if branding_dir else None, "branding", lang)
+    sla_found, sla_bad = _sla_files(sla_dir, lang=lang)
+    brand_found, brand_bad = _sla_files(branding_dir, "branding", lang)
     notes_found, notes_bad = _notes_files(Path(notes_dir) if notes_dir else None, month, lang)
     hours_clients = None
     if hours:

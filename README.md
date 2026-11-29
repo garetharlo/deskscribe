@@ -61,6 +61,11 @@ PDF copies need [LibreOffice](https://www.libreoffice.org/).
 ## Privacy
 
 - Figures are calculated by the code. Commentary comes from fixed rules unless you choose a model.
+- The page can remember each client's SLA settings and branding files, and the staff names list, so that next month
+  needs only the ticket export. They are plain copies on your computer, in `%LOCALAPPDATA%\DeskScribe\remembered`
+  (`~/.local/share/deskscribe/remembered` elsewhere; `--remember DIR` chooses another folder). Untick "Remember" to
+  keep nothing, and see or remove them under "Files remembered on this computer". A different file replaces a
+  remembered one only if you say so. The staff names list is personal data.
 - A local model keeps everything on your computer.
 - `--local-url` and `--model` point it at any OpenAI-compatible local server, such as Ollama or LM Studio.
   In the page, choose "Model on this laptop" and fill in the two boxes (empty boxes keep the defaults).
@@ -108,7 +113,6 @@ None of these are built or promised.
 
 **Easier to use**
 
-- Remember each client's SLA, branding and staff-names files from month to month.
 - Create and edit SLA and branding settings in the page instead of in `.toml` files.
 - A ready-made Windows download, built automatically with GitHub Actions.
 

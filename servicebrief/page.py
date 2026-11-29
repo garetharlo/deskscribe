@@ -1,14 +1,17 @@
 """Step 15: a small local web page for the monthly run (standard library only).
 
-    python -m servicebrief.page [--port N] [--no-browser] [--work DIR]
+    python -m servicebrief.page [--port N] [--no-browser] [--work DIR] [--remember DIR]
 
 The service manager drops in the ticket export, picks the tool, month and clients, presses "Make reports" and
 downloads the results. Under the hood it calls `batch.run(...)` and nothing else: no figure, report or leak-check
 logic lives here.
 
 Local only: it listens on 127.0.0.1, refuses a Host header that is not this address (DNS rebinding), and every POST
-must carry the token made when the server started. Nothing is ever deleted: each run gets its own new folder
+must carry the token made when the server started. No run is ever deleted: each run gets its own new folder
 `<work>/<YYYYMMDD-HHMMSS>[-n]/` with `inputs/`, `reports/` and a small `state.json`.
+
+SLA settings, branding and the staff names list can be remembered for next month (remember.py), in a folder of this
+user. A remembered file is replaced only when the person chooses that, and removed only with its Remove button.
 """
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from servicebrief import batch, commentary as commentary_mod, figures, leakcheck
 from servicebrief import pdf as pdf_mod
+from servicebrief import remember as remember_mod
 from servicebrief.readers import mapped, matching
 from servicebrief.readers.mapped import ReaderStop
 
@@ -151,7 +155,7 @@ def _files(fields, name: str) -> list[tuple[str, bytes]]:
 # ---------------------------------------------------------------------------------------------------------------
 # Screen 1 -> 2: read and check the files
 
-def check_files(work: Path, fields) -> str:
+def check_files(work: Path, store: Path, fields) -> str:
     """Save the uploads, read the export, write state.json; returns the run id. Raises Stop / reader errors."""
     tool = _text(fields, "tool")
     if tool not in dict(TOOLS):
@@ -199,7 +203,8 @@ def check_files(work: Path, fields) -> str:
     inputs = run / "inputs"
     state: dict = {"stage": "new", "tool": tool, "export_lang": export_lang, "month": month,
                    "language": language, "commentary": com, "pdf": pdf, "allow": allow, "dirs": {}, "log": [],
-                   "local_url": local_url, "local_model": local_model}
+                   "local_url": local_url, "local_model": local_model,
+                   "store": str(store), "remember": _text(fields, "remember") == "1"}
     write_state(run, state)
     export_path = save_upload(inputs, export[0][0], export[0][1])
     uploaded_names = None
@@ -280,7 +285,7 @@ def _finish_check(run: Path) -> None:
         common = inputs / "tickets_common.csv"
         mapped.write(rows, common, reader_notes)
         state["matches_used"] = matching.describe(matches)
-    uploaded_names = leakcheck.read_names(Path(state["names_upload"])) if state.get("names_upload") else None
+    uploaded_names, to_save, conflicts, said = _names_for_run(run, state)
     _, raw_rows = figures.load(common)
     names = sorted({n.lstrip("# ").strip() for n in (uploaded_names or set()) | set(reader_names)} - {""})
     if not names:
@@ -292,14 +297,123 @@ def _finish_check(run: Path) -> None:
 
     month = state["month"]
     activity = batch._month_activity(raw_rows, month)
-    sla_found, _ = batch._sla_files(Path(state["dirs"]["sla"]) if "sla" in state["dirs"] else None)
+    remembered_dirs = _client_files_for_run(run, state, activity, to_save, conflicts, said)
+    sla_found, _ = batch._sla_files(_folders_for_run(state["dirs"], remembered_dirs, "sla"))
     clients = [{"name": c, "count": n, "kind": "export"} for c, n in sorted(activity.items()) if n]
     clients += [{"name": c, "count": 0, "kind": "sla_only"} for c in sorted(sla_found) if c not in activity]
     idle = [c for c, n in sorted(activity.items()) if not n]
     state.update(stage="checked", sla_clients=sorted(sla_found), common=str(common), names_file=str(names_file),
-                 rows_read=len(raw_rows), notes=reader_notes, clients=clients, idle=idle, names_count=len(names))
+                 rows_read=len(raw_rows), notes=reader_notes, clients=clients, idle=idle, names_count=len(names),
+                 remembered_dirs=remembered_dirs, conflicts=conflicts)
+    # only now, when nothing can stop the check any more, are new files remembered
+    for kind, path, client in to_save:
+        try:
+            remember_mod.save(Path(state["store"]), kind, Path(path), client)
+            said.append(f"Now remembered: the {_what(kind, client)}.")
+        except (remember_mod.Broken, OSError) as e:
+            said.append(f"Could not remember the {_what(kind, client)}: {e}")
+    state["remember_said"] = said
     state.pop("questions", None)
     write_state(run, state)
+
+
+def _what(kind: str, client: str | None) -> str:
+    return remember_mod.LABELS[kind] + (f" for {client}" if client else "")
+
+
+def _remembered(kind: str, client: str | None, store: Path) -> Path:
+    """The remembered file, checked; a broken one stops in plain words."""
+    path = remember_mod.path_of(store, kind, client)
+    try:
+        remember_mod.check(kind, path, client)
+    except remember_mod.Broken as e:
+        raise Stop(f"The remembered {_what(kind, client)} is broken, so nothing was made. Remove it under \"Files "
+                   f"remembered on this computer\" below, or choose a new file, then check the files again.\n\n"
+                   f"Details: {e}") from None
+    return path
+
+
+def _offer(state: dict, kind: str, new: Path, client: str | None, to_save: list, conflicts: list,
+           said: list) -> None:
+    """What happens to one uploaded file as far as remembering goes: save it, ask first, or leave the store alone."""
+    store, tick = Path(state["store"]), state["remember"]
+    try:
+        remember_mod.check(kind, new, client)
+    except remember_mod.Broken as e:
+        if tick:
+            said.append(f"Not remembered, because it cannot be used: the {_what(kind, client)} ({e}).")
+        return
+    if not remember_mod.has(store, kind, client):
+        if tick:
+            to_save.append((kind, str(new), client))
+    elif not remember_mod.same(store, kind, new, client):
+        if tick:
+            conflicts.append({"kind": kind, "client": client, "path": str(new)})
+        else:
+            said.append(f"The new {_what(kind, client)} is used this time only; the remembered one is kept.")
+
+
+def _names_for_run(run: Path, state: dict) -> tuple[set[str] | None, list, list, list]:
+    """The staff names list of this run (uploaded, else remembered), and what to remember, ask and say about it."""
+    store = Path(state["store"])
+    to_save: list = []
+    conflicts: list = []
+    said: list[str] = []
+    if state.get("names_upload"):
+        new = Path(state["names_upload"])
+        names = leakcheck.read_names(new)
+        if not names and remember_mod.has(store, "names"):
+            raise Stop("The staff names list you chose has no names in it. Choose another list, or leave that box "
+                       "empty to use the remembered one.")
+        _offer(state, "names", new, None, to_save, conflicts, said)
+        return names, to_save, conflicts, said
+    if not remember_mod.has(store, "names"):
+        return None, to_save, conflicts, said
+    brought = remember_mod.copy_into("names", _remembered("names", None, store), run / "inputs" / "remembered",
+                                  "staff_names.txt")
+    said.append("Used the remembered staff names list.")
+    return leakcheck.read_names(brought), to_save, conflicts, said
+
+
+def _client_files_for_run(run: Path, state: dict, activity: dict[str, int], to_save: list, conflicts: list,
+                          said: list) -> dict[str, list[str]]:
+    """For SLA settings and branding: look at the uploaded files, and bring the remembered ones of the other clients
+    with tickets this month into the run. Returns {kind: [folders brought in]}."""
+    store = Path(state["store"])
+    remembered = remember_mod.entries(store)
+    in_export = {" ".join(c.split()) for c in activity}
+    wanted = {" ".join(c.split()) for c, n in activity.items() if n}
+    out: dict[str, list[str]] = {"sla": [], "branding": []}
+    for kind in out:
+        kept = {x["client"] for x in remembered if x["kind"] == kind}
+        found, bad = batch._sla_files(state["dirs"].get(kind), "settings" if kind == "sla" else "branding")
+        if bad and kept:  # whose file it is cannot be told: a remembered one must not stand in for it quietly
+            raise Stop(f"A {remember_mod.LABELS[kind]} you chose cannot be read, so nothing was made. Correct it, or "
+                       f"leave it out to use the remembered one.\n\nDetails: {bad[0]}")
+        for client, paths in found.items():
+            if len(paths) == 1:
+                _offer(state, kind, paths[0], client, to_save, conflicts, said)
+            elif state["remember"]:
+                said.append(f"Not remembered: more than one {_what(kind, client)} was chosen.")
+        for client in sorted(wanted - set(found)):
+            if not remember_mod.has(store, kind, client):
+                continue
+            key = remember_mod.client_key(client)
+            to = run / "inputs" / "remembered" / f"{kind}_{key}"
+            remember_mod.copy_into(kind, _remembered(kind, client, store), to,
+                                   "branding.toml" if kind == "branding" else f"sla_{key}.toml")
+            out[kind].append(str(to))
+            said.append(f"Used the remembered {_what(kind, client)}.")
+        for client in sorted(kept - set(found) - in_export):
+            said.append(f"Not used, because the export does not have this client: the remembered "
+                        f"{_what(kind, client)}.")
+    return out
+
+
+def _folders_for_run(dirs: dict, remembered_dirs: dict, kind: str):
+    """What batch is given: the uploaded folder as before, or a list when remembered files were brought in."""
+    extra = remembered_dirs.get(kind) or []
+    return [f for f in [dirs.get(kind), *extra] if f] if extra else dirs.get(kind)
 
 
 def _wrong_choice_words(path: Path, tool: str, lang: str) -> str:
@@ -420,7 +534,7 @@ def _reader_stop_words(path: Path, tool: str, lang: str, detail: str) -> str:
 # ---------------------------------------------------------------------------------------------------------------
 # Screen 2 -> 3: make the reports
 
-def make_reports(run: Path, picked: list[int]) -> None:
+def make_reports(run: Path, picked: list[int], choices: dict[int, str] | None = None) -> None:
     """Call with _lock held. Checks the stage again, so a second submit never runs the reports twice."""
     state = read_state(run)
     if state["stage"] != "checked":
@@ -429,12 +543,17 @@ def make_reports(run: Path, picked: list[int]) -> None:
     chosen = [clients[i]["name"] for i in picked if 0 <= i < len(clients)]
     if not chosen:
         raise Stop("Tick at least one client.")
+    conflicts = state.get("conflicts", [])
+    choices = choices or {}
+    if any(choices.get(i) not in ("replace", "once") for i in range(len(conflicts))):
+        raise Stop("A file you chose differs from the remembered one. For each such file, choose what to remember.")
     lines: list[str] = []
     reports = run / "reports"
-    d = state["dirs"]
+    d, extra = state["dirs"], state.get("remembered_dirs", {})
     rows, sheet = batch.run(state["common"], state["month"], state["names_file"], reports,
-                            hours=state.get("hours"), sla_dir=d.get("sla"), notes_dir=d.get("notes"),
-                            branding_dir=d.get("branding"), pdf=state["pdf"], clients=chosen,
+                            hours=state.get("hours"), sla_dir=_folders_for_run(d, extra, "sla"),
+                            notes_dir=d.get("notes"), branding_dir=_folders_for_run(d, extra, "branding"),
+                            pdf=state["pdf"], clients=chosen,
                             allow=state.get("allow", []),
                             commentary=state["commentary"], language=state["language"], log=lines.append,
                             model=state.get("local_model") or None, local_url=state.get("local_url") or None)
@@ -443,7 +562,19 @@ def make_reports(run: Path, picked: list[int]) -> None:
         for p in sorted(reports.iterdir()):
             if p.is_file() and p.suffix.lower() in (".docx", ".pdf", ".xlsx"):
                 z.write(p, p.name)
-    state.update(stage="done", log=lines, sheet=sheet.name, zip=zip_path.name,
+    # only now, with the reports made, is a remembered file replaced: a failed run asks again and changes nothing
+    said = list(state.get("remember_said", []))
+    for i, c in enumerate(conflicts):
+        what = _what(c["kind"], c["client"])
+        if choices[i] == "once":
+            said.append(f"The new {what} was used this time only; the old one is still remembered.")
+            continue
+        try:
+            remember_mod.save(Path(state["store"]), c["kind"], Path(c["path"]), c["client"])
+            said.append(f"The new {what} is now remembered instead of the old one.")
+        except (remember_mod.Broken, OSError) as e:
+            said.append(f"The new {what} could NOT be remembered: {e}")
+    state.update(stage="done", log=lines, sheet=sheet.name, zip=zip_path.name, remember_said=said, conflicts=[],
                  rows=[{"client": r.client, "status": r.status, "problem": r.problem, "advice": r.advice,
                         "details": r.details, "client_copy": r.client_copy, "internal_copy": r.internal_copy,
                         "warnings": r.warnings} for r in rows])
@@ -553,7 +684,8 @@ def kept_choices(fields) -> dict:
          "month": _text(fields, "month"), "language": _text(fields, "language", "en"),
          "commentary": _text(fields, "commentary", "rules"), "pdf": _text(fields, "pdf") == "1",
          "allow": _text(fields, "allow"), "ask_again": _text(fields, "ask_again") == "1",
-         "local_url": _text(fields, "local_url"), "local_model": _text(fields, "local_model")}
+         "local_url": _text(fields, "local_url"), "local_model": _text(fields, "local_model"),
+         "remember": _text(fields, "remember") == "1"}
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", k["month"]):
         k["month"] = ""
     return k
@@ -563,7 +695,8 @@ def keep_from_state(state: dict) -> dict:
     return {"tool": state["tool"], "export_lang": state["export_lang"], "month": state["month"],
             "language": state["language"], "commentary": state["commentary"], "pdf": state["pdf"],
             "allow": "\n".join(state.get("allow", [])), "ask_again": state.get("ask_again", False),
-            "local_url": state.get("local_url", ""), "local_model": state.get("local_model", "")}
+            "local_url": state.get("local_url", ""), "local_model": state.get("local_model", ""),
+            "remember": state.get("remember", True)}
 
 
 COMMENTARY_SHORT = {"rules": "Fixed rules (no AI)", "none": "Leave empty", "cloud": "Claude (cloud)",
@@ -589,8 +722,51 @@ AWAY_JS = (r"var u=this.local_url.value.trim(),m=u.match(/^https?:\/\/(\[[^\]]*\
            r"document.getElementById('local-name').textContent=away?'Model on another computer':'Model on this laptop'")
 
 
-def screen1(token: str, message: str = "", keep: dict | None = None) -> bytes:
+def _remembered_parts(token: str, store: Path, work: Path, opened: bool) -> tuple[str, str]:
+    """For screen 1: a line saying what is remembered, and the list with its Remove buttons."""
     e = html.escape
+    try:
+        found = remember_mod.entries(store)
+    except OSError as err:
+        return f'<p class="note"><b>The remembered files cannot be listed:</b> {e(str(err))}</p>', ""
+    if not found:
+        return "", ""
+    for_whom = {kind: ", ".join(x["client"] for x in found if x["kind"] == kind) for kind in ("sla", "branding")}
+    words = [f"SLA settings for {for_whom['sla']}" if for_whom["sla"] else "",
+             f"branding for {for_whom['branding']}" if for_whom["branding"] else "",
+             "the staff names list" if any(x["kind"] == "names" for x in found) else ""]
+    line = (f'<p class="note"><b>Remembered from before:</b> {e("; ".join(w for w in words if w))}. '
+            "Choose no file for these to use them again.</p>")
+    trs = ""
+    for x in found:
+        label = remember_mod.LABELS[x["kind"]]
+        who = x["client"] or "All clients"
+        if x["kind"] == "names":
+            try:  # how many, never which: the page does not show the names
+                who += f" ({len(leakcheck.read_names(remember_mod.path_of(store, 'names')))} names)"
+            except (OSError, UnicodeDecodeError):
+                who += " (cannot be read)"
+        what = _what(x["kind"], x["client"])
+        trs += (f'<tr><td>{e(label[:1].upper() + label[1:])}</td><td>{e(who)}</td><td>{x["saved"]}</td><td>'
+                f'<form method=post action="/forget" onsubmit="return confirm({e(json.dumps(f"Remove the remembered {what}?"))})">'
+                f'<input type=hidden name=token value="{e(token)}"><input type=hidden name=kind value="{x["kind"]}">'
+                f'<input type=hidden name=key value="{e(x["key"])}">'
+                f'<button class="btn ghost" type=submit aria-label="{e(f"Remove the {what}")}">Remove</button>'
+                '</form></td></tr>')
+    listing = (f'<details class="more"{" open" if opened else ""}><summary><b>Files remembered on this computer</b> '
+               f'&nbsp;&middot;&nbsp; see or remove them</summary><div class="twrap"><table><tr><th>What</th>'
+               f'<th>For</th><th>Saved</th><th></th></tr>{trs}</table></div>'
+               f'<p class="note">Kept in: {e(str(store.resolve()))}<br>To replace one, choose the new file above: the '
+               'next screen asks before the old one is replaced. Removing one here does not remove the copies in '
+               f'earlier run folders, in: {e(str(work.resolve()))}</p></details>')
+    return line, listing
+
+
+def screen1(token: str, message: str = "", keep: dict | None = None, store: Path | None = None,
+            work: Path = DEFAULT_WORK, show_remembered: bool = False) -> bytes:
+    e = html.escape
+    store = store or remember_mod.default_folder()
+    line, listing = _remembered_parts(token, store, work, show_remembered or "remembered" in message)
     k = keep or {}
     tools = _options(TOOLS, k.get("tool", ""))
     com_now = k.get("commentary") or "rules"
@@ -622,7 +798,9 @@ def screen1(token: str, message: str = "", keep: dict | None = None) -> bytes:
 <div class="field"><label>SLA settings files (.toml) <input type=file name=sla multiple accept=".toml"></label>
 <div class="hint">One per client. A client without one is not built. Several files are fine.</div></div>
 <div class="field"><label>Service manager's notes (.txt, optional) <input type=file name=notes multiple accept=".txt"></label>
-<div class="hint">Major incidents, actions and risks for the month.</div></div></div></div>
+<div class="hint">Major incidents, actions and risks for the month.</div></div></div>
+<div class="field"><div class="choices"><label><input type=checkbox name=remember value=1{" checked" if k.get("remember", True) else ""}>Remember the SLA settings, branding and staff names files for next month</label></div>
+<div class="hint">Kept only on this computer, in {e(str(store.resolve()))}. The staff names list is personal data. A different file never replaces a remembered one without asking you.</div></div>{line}</div>
 <div class="card"><h2><span class="num">3</span>The reports</h2>
 <div class="field" style="margin-top:0" role="radiogroup" aria-labelledby="lab-lang"><span class="lab" id="lab-lang">Report language</span><div class="choices">{langs}</div></div>
 <div class="field" role="radiogroup" aria-labelledby="lab-com"><span class="lab" id="lab-com">Who writes the commentary</span><div class="choices">{coms}</div>
@@ -634,7 +812,7 @@ def screen1(token: str, message: str = "", keep: dict | None = None) -> bytes:
 <div class="field"><div class="choices"><label><input type=checkbox name=pdf value=1{" checked" if k.get("pdf") else ""}>Also make PDF copies (needs LibreOffice)</label></div></div></div>
 <details class="more"{more_open}><summary><b>More options</b> &nbsp;&middot;&nbsp; staff names list, words that are not people, branding, hours file, ask the column questions again</summary>
 <div class="field"><label>Staff names list for the leak check (.txt, one name per line) <input type=file name=names_file></label>
-<div class="hint">The names found in the export are always added. If there are no names at all, nothing is made.</div></div>
+<div class="hint">The names found in the export are always added. If there are no names at all, nothing is made. With "Remember ... for next month" ticked above, this list is stored on this computer in {e(str(store.resolve()))}.</div></div>
 <div class="field"><label>Words that are not people (one per line) <textarea name=allow rows=2>{e(k.get("allow", ""))}</textarea></label>
 <div class="hint">Only if the leak check stopped on a company or team word that is also on the names list (for example a
 team called "Berger"). Each word you add here is not treated as a name.</div></div>
@@ -644,7 +822,7 @@ team called "Berger"). Each word you add here is not treated as a name.</div></d
 <div class="field"><div class="choices"><label><input type=checkbox name=ask_again value=1{" checked" if k.get("ask_again") else ""}>Ask the column questions again (ignore my saved answers for this tool)</label></div></div>
 </details>
 <div class="go"><button type=submit>Check the files &rarr;</button><span class="small">Takes a few seconds. Nothing is made yet.</span></div>
-</form>"""
+</form>{listing}"""
     return page("DeskScribe: your files", body, step=0, heading="Your files", away=away,
                 lead="Drop in this month's ticket export. Everything stays on this computer unless you choose Claude below "
                      "or give the local model an address on another computer.")
@@ -677,6 +855,17 @@ def screen2(token: str, run: Path, state: dict, message: str = "") -> bytes:
                  + f'</ul><p class="note">Saved in: {e(state.get("matches_path", ""))}</p></details>')
     idle = (f'<p class="note">In the export but with nothing in {e(state["month"])} (not included): '
             f'{e(", ".join(state["idle"]))}</p>') if state["idle"] else ""
+    asks = ""
+    for i, c in enumerate(state.get("conflicts", [])):
+        what = _what(c["kind"], c["client"])
+        asks += (f'<fieldset><legend>A different {e(what)} is already remembered</legend>'
+                 '<div class="note">These reports use the new file you chose. What should be remembered for next '
+                 'month?</div>'
+                 f'<label><input type=radio name=keep{i} value=once required> Keep the old one (use the new one this '
+                 'time only)</label>'
+                 f'<label><input type=radio name=keep{i} value=replace> Replace the old one with the new one</label>'
+                 '</fieldset>')
+    kept = _remember_card(state)
     host = _remote_model_host(state)
     away = (f'<div class="card"><span class="warn"><b>The local model&#x27;s address is not this computer.</b> When '
             f'you press Make reports, data is sent to {e(host)}: the figures table only.</span>'
@@ -685,12 +874,21 @@ def screen2(token: str, run: Path, state: dict, message: str = "") -> bytes:
     body = f"""{stop_box(message) if message else ""}{away}
 <form method=post action="/make/{e(run.name)}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Making reports... (about 15 seconds per client)';">
 <input type=hidden name=token value="{e(token)}">
-<fieldset class="clients"><legend>Clients</legend>{boxes or "<p>No client has tickets in this month.</p>"}</fieldset>{idle}
+<fieldset class="clients"><legend>Clients</legend>{boxes or "<p>No client has tickets in this month.</p>"}</fieldset>{idle}{asks}{kept}
 <div class="card"><h2>What the reader reported</h2><ul>{notes}</ul></div>{saved}
 <div class="go"><button type=submit>Make reports &rarr;</button><a class="btn ghost" href="/">Start again</a></div></form>"""
     lead = (f'Read <b>{state["rows_read"]}</b> ticket row(s). {state["names_count"]} name(s) go into the leak check. '
             "Untick any client you do not want a report for.")
     return page("DeskScribe: clients", body, step=1, heading="Clients", lead=lead, away=_model_away(state))
+
+
+def _remember_card(state: dict) -> str:
+    said = state.get("remember_said", [])
+    if not said:
+        return ""
+    return ('<div class="card"><h2>Remembered files</h2><ul>' + "".join(f"<li>{html.escape(x)}</li>" for x in said)
+            + '</ul><p class="note">Remembered files, the staff names list too, are kept only on this computer, in '
+              f'{html.escape(str(Path(state["store"]).resolve()))}</p></div>')
 
 
 def screen_match(token: str, run: Path, state: dict, message: str = "", given: list[dict] | None = None) -> bytes:
@@ -801,7 +999,7 @@ def screen3(run: Path, state: dict) -> bytes:
 <a class="btn ghost" href="/download/{e(run.name)}/{quote(state["sheet"])}">Summary sheet</a></div>
 <div class="twrap"><table><tr><th>Client</th><th>Status</th><th>Remarks</th><th>Files</th></tr>{trs}</table></div>
 <p class="small" style="margin-top:14px">The files are on this computer in: {e(str(run.resolve()))}<br>{sent}</p>
-{logged}
+{_remember_card(state)}{logged}
 <div class="go"><a class="btn ghost" href="/">Start again</a></div>"""
     return page("DeskScribe: done", body, step=2, heading="Reports ready", lead=lead, away=_model_away(state))
 
@@ -855,6 +1053,10 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._plain(500, "Something went wrong inside the tool. The details are in the console window.")
 
+    def _screen1(self, message: str = "", keep: dict | None = None, show_remembered: bool = False) -> None:
+        self._send(200, screen1(self.server.token, message, keep, self.server.remember, self.server.work,
+                                show_remembered))
+
     # -- GET
     def do_GET(self):
         self._guard(self._get)
@@ -863,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         work: Path = self.server.work
         if path == "/":
-            return self._send(200, screen1(self.server.token))
+            return self._screen1(show_remembered=urlsplit(self.path).query == "remembered")
         parts = path.split("/", 3)  # "", kind, run id, rest
         kind = parts[1] if len(parts) > 1 else ""
         run = run_folder(work, parts[2]) if len(parts) > 2 else None
@@ -924,16 +1126,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 with _lock:
-                    run_id = check_files(work, fields)
+                    run_id = check_files(work, self.server.remember, fields)
             except Stop as e:
-                return self._send(200, screen1(self.server.token, str(e), kept_choices(fields)))
+                return self._screen1(str(e), kept_choices(fields))
             except STOP_ERRORS as e:
-                return self._send(200, screen1(self.server.token, str(e), kept_choices(fields)))
+                return self._screen1(str(e), kept_choices(fields))
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
-                return self._send(200, screen1(self.server.token, f"something unexpected went wrong "
-                                                                 f"({type(e).__name__}); the details are in the "
-                                                                 f"console window", kept_choices(fields)))
+                return self._screen1(f"something unexpected went wrong ({type(e).__name__}); the details are in "
+                                     f"the console window", kept_choices(fields))
             run = work / run_id
             state = read_state(run)
             if state["stage"] == "match":
@@ -955,16 +1156,26 @@ class Handler(BaseHTTPRequestHandler):
                         return self._plain(409, "This run is not waiting for column answers. Start again.")
                     message, given = apply_answers(run, form)
             except (Stop,) + STOP_ERRORS as e:
-                return self._send(200, screen1(self.server.token, str(e), keep_from_state(read_state(run))))
+                return self._screen1(str(e), keep_from_state(read_state(run)))
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
-                return self._send(200, screen1(self.server.token, f"something unexpected went wrong "
-                                                                 f"({type(e).__name__}); the details are in the "
-                                                                 f"console window", keep_from_state(read_state(run))))
+                return self._screen1(f"something unexpected went wrong ({type(e).__name__}); the details are in "
+                                     f"the console window", keep_from_state(read_state(run)))
             state = read_state(run)
             if message or state["stage"] == "match":
                 return self._send(200, screen_match(self.server.token, run, state, message, given))
             return self._redirect(f"/run/{run.name}")
+        if path == "/forget":
+            form = parse_qs(body.decode("utf-8", "replace"))
+            if not self._token_ok((form.get("token") or [""])[0]):
+                return
+            try:
+                with _lock:
+                    remember_mod.forget(self.server.remember, (form.get("kind") or [""])[0],
+                                        (form.get("key") or [""])[0])
+            except OSError as e:
+                return self._screen1(f"The remembered file could not be removed: {e}")
+            return self._redirect("/?remembered")
         m = re.fullmatch(r"/make/([^/]+)", path)
         if m:
             form = parse_qs(body.decode("utf-8", "replace"))
@@ -977,9 +1188,10 @@ class Handler(BaseHTTPRequestHandler):
             if state["stage"] != "checked":
                 return self._plain(409, "Reports for this run were already made. Start again for a new run.")
             picked = [int(x) for x in form.get("client", []) if x.isdigit()]
+            choices = {int(k[4:]): v[0] for k, v in form.items() if re.fullmatch(r"keep[0-9]{1,4}", k)}
             try:
                 with _lock:
-                    make_reports(run, picked)
+                    make_reports(run, picked, choices)
             except (Stop,) + STOP_ERRORS as e:
                 return self._send(200, screen2(self.server.token, run, state, str(e)))
             except Exception as e:  # noqa: BLE001
@@ -1006,11 +1218,13 @@ class PageServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def make_server(port: int = DEFAULT_PORT, work: str | Path = DEFAULT_WORK) -> ThreadingHTTPServer:
+def make_server(port: int = DEFAULT_PORT, work: str | Path = DEFAULT_WORK,
+                remember: str | Path | None = None) -> ThreadingHTTPServer:
     server = PageServer(("127.0.0.1", port), Handler)  # never 0.0.0.0
     server.daemon_threads = True
     server.token = secrets.token_urlsafe(32)
     server.work = Path(work)
+    server.remember = Path(remember) if remember else remember_mod.default_folder()
     return server
 
 
@@ -1020,14 +1234,17 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--work", default=str(DEFAULT_WORK), help="folder for the runs (a new folder per run)")
+    ap.add_argument("--remember", help="folder for the files remembered from month to month (default: a DeskScribe "
+                                       "folder of your own user account)")
     a = ap.parse_args(argv)
     try:
-        server = make_server(a.port, a.work)
+        server = make_server(a.port, a.work, a.remember)
     except OSError as e:
         print(f"Stopped: cannot listen on 127.0.0.1:{a.port} ({e})")
         return 2
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"DeskScribe page: {url}  (this computer only; runs go to {Path(a.work).resolve()}; Ctrl+C to stop)", flush=True)
+    print(f"Remembered files are kept in {server.remember.resolve()}", flush=True)
     if not a.no_browser:
         webbrowser.open(url)
     try:

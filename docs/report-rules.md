@@ -179,6 +179,24 @@ prints the output path. Chart pictures go to a folder `<out stem>_charts` next t
 - A missing SLA settings file stops that client (decision): without targets the service-level section and the
   risk list would be incomplete.
 
+## Files the page remembers
+- With "Remember ... for next month" ticked (the default), the page keeps a copy of each client's SLA settings file,
+  branding file (with its logos) and the staff names list, in a folder of the user account
+  (`%LOCALAPPDATA%\DeskScribe\remembered`, else `~/.local/share/deskscribe/remembered`; the option `--remember DIR`
+  or the variable `DESKSCRIBE_REMEMBER` give another). The command lines (batch, report) do not use it.
+- Only a file the strict reader accepts is remembered, and only when the files check succeeds.
+- Next month, a client with tickets in the month and no new file gets the remembered one; with no names list chosen,
+  the remembered list is used (the names found in the export are still added). A remembered client who is not in the
+  export is named on the Clients screen and not built.
+- A file that differs from the remembered one is used for this run; the Clients screen asks whether to replace the
+  remembered one or keep it, and nothing is made until that is answered. The old one is replaced only
+  once the reports are made. With "Remember" unticked the new file is
+  used this time only.
+- A remembered file that can no longer be read stops the check with the reason. So does a chosen SLA or branding file
+  whose client cannot be told while one of that kind is remembered.
+- The first screen lists what is remembered, where, and removes it. The names themselves are not shown. Removing does
+  not delete the copies in earlier run folders.
+
 ## Branding (Step 12)
 - One TOML file per client (any file name): `python -m servicebrief.branding --client "<name>" --out FILE` writes a
   starting file (never overwrites). Only `client` is required; it must equal the report's client or the run stops.

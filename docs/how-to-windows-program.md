@@ -37,7 +37,8 @@ The steps along the top of the page show where you are: Your files, Clients, Rep
    - Box 1, "The ticket export": choose your CSV export file, the ticket tool, the month, and whether the export's
      column names are in English or German (look at its first line: "Priority" is English, "Priorität" is German).
    - Box 2, "Settings for each client": the SLA settings files (.toml), one per client (a client without one is not
-     built), and, if you have them, the service manager's notes files (.txt).
+     built), and, if you have them, the service manager's notes files (.txt). After the first month, choose no file
+     here: the remembered ones are used (see section 5).
    - Box 3, "The reports": the report language, who writes the commentary (fixed rules, leave empty, the model on
      this laptop, or Claude in the cloud), and whether to also make PDF copies.
    - "More options" (click to open): a staff names list for the leak check, words that are not people, branding files
@@ -64,7 +65,16 @@ Each run creates a new folder under:
 
     Documents\DeskScribe\runs
 
-Nothing is ever deleted or overwritten.
+No run is ever deleted or overwritten.
+
+So that next month needs only the ticket export, the page keeps copies of the SLA settings files, the branding files
+and the staff names list (personal data) on this computer, in:
+
+    %LOCALAPPDATA%\DeskScribe\remembered
+
+Untick "Remember ... for next month" to keep nothing. To see or remove what is kept, open "Files remembered on this
+computer" at the bottom of the first page. A file that differs from a remembered one only replaces it if you say so.
+Deleting the DeskScribe program folder does not delete these files.
 
 ## 6. PDF copies
 
