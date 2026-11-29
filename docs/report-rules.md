@@ -130,7 +130,10 @@ prints the output path. Chart pictures go to a folder `<out stem>_charts` next t
     section always gets the rule sentences in cloud mode, and the internal copy says so.
   - `local`: a model with an OpenAI-compatible `/chat/completions` address (`--local-url`, default the laptop's
     `http://127.0.0.1:8890/v1`, model `gpt-oss-120b`). On this computer nothing leaves it; another address is named
-    in the internal copy.
+    in the internal copy. The page (`python -m servicebrief.page`) has the same two settings as boxes shown for "Model
+    on this laptop"; empty means the default. It refuses an address that does not start with `http://` or `https://`,
+    has spaces, a user name, `?` or `#`, or a port outside 1 to 65535, and a name over 200 characters or on more than
+    one line. For an address on another computer it says so before the reports are made.
 - `--language en|de`: the commentary's language (the rest of the report stays English). German uses 1.416 and 85,3 %.
 - The facts table (`servicebrief/facts.py`) is built per section from the engine's figures; the only figures made
   there are the changes the tables show (difference, percent change worked out two ways, change in points). A figure

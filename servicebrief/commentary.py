@@ -460,6 +460,36 @@ def _is_this_computer(url: str) -> bool:
     return host in ("127.0.0.1", "localhost", "::1") or host.endswith(".localhost")
 
 
+def remote_host(url: str) -> str | None:
+    """The host the figures table is sent to when the local model's address is not this computer; None when it is."""
+    return None if _is_this_computer(url) else urlparse(url).hostname
+
+
+def check_local_settings(url: str, model: str) -> None:
+    """Stop in plain words on a local model address or name that cannot be used; empty means the default. The
+    address is kept strict so that the host _is_this_computer reads is the host the request really goes to."""
+    if model and (len(model) > 200 or not model.isprintable()):
+        raise CommentaryError("The local model's name must be one line of at most 200 characters.")
+    if not url:
+        return
+    unusable = CommentaryError(f"The local model's address cannot be used. Type it like {DEFAULT_LOCAL_URL} "
+                               "(no spaces, user name, password, ? or #).")
+    if len(url) > 500 or not url.isascii() or not url.isprintable() or any(c in url for c in " \\?#"):
+        raise unusable
+    if not url.lower().startswith(("http://", "https://")):
+        raise CommentaryError(f"The local model's address must start with http:// or https://, like "
+                              f"{DEFAULT_LOCAL_URL}.")
+    try:
+        netloc = urlparse(url).netloc
+    except ValueError:  # broken [ ] around an IPv6 address
+        raise unusable from None
+    m = re.fullmatch(r"(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::([0-9]+))?", netloc)
+    if not m:
+        raise unusable
+    if m.group(1) is not None and not 1 <= int(m.group(1)) <= 65535:
+        raise CommentaryError("The local model's port (the number after the colon) must be from 1 to 65535.")
+
+
 # ----------------------------------------------------------------------------------------------------------------
 
 class Commentator:

@@ -168,6 +168,10 @@ def check_files(work: Path, fields) -> str:
     com = _text(fields, "commentary", "rules")
     if com not in commentary_mod.MODES:
         raise Stop("Pick how the commentary is written.")
+    local_url = local_model = ""
+    if com == "local":  # the two boxes count only for this choice
+        local_url, local_model = _text(fields, "local_url"), _text(fields, "local_model")
+        commentary_mod.check_local_settings(local_url, local_model)
     pdf = _text(fields, "pdf") == "1"
     ask_again = _text(fields, "ask_again") == "1"
     allow = [w.strip() for w in _text(fields, "allow").splitlines() if w.strip()]
@@ -194,7 +198,8 @@ def check_files(work: Path, fields) -> str:
     run = new_run(work)
     inputs = run / "inputs"
     state: dict = {"stage": "new", "tool": tool, "export_lang": export_lang, "month": month,
-                   "language": language, "commentary": com, "pdf": pdf, "allow": allow, "dirs": {}, "log": []}
+                   "language": language, "commentary": com, "pdf": pdf, "allow": allow, "dirs": {}, "log": [],
+                   "local_url": local_url, "local_model": local_model}
     write_state(run, state)
     export_path = save_upload(inputs, export[0][0], export[0][1])
     uploaded_names = None
@@ -431,7 +436,8 @@ def make_reports(run: Path, picked: list[int]) -> None:
                             hours=state.get("hours"), sla_dir=d.get("sla"), notes_dir=d.get("notes"),
                             branding_dir=d.get("branding"), pdf=state["pdf"], clients=chosen,
                             allow=state.get("allow", []),
-                            commentary=state["commentary"], language=state["language"], log=lines.append)
+                            commentary=state["commentary"], language=state["language"], log=lines.append,
+                            model=state.get("local_model") or None, local_url=state.get("local_url") or None)
     zip_path = run / f"everything_{state['month']}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(reports.iterdir()):
@@ -488,6 +494,7 @@ details.more .field{color:#221f2e}
 button,.btn{display:inline-block;background:#6a4bc4;color:#fff;border:0;border-radius:9px;padding:12px 26px;font:600 15px 'Segoe UI',Arial,sans-serif;text-decoration:none;cursor:pointer}
 button:disabled{opacity:.7;cursor:wait}.btn.ghost{background:#fff;color:#2b2346;border:1px solid #e0dde9}
 .small{font-size:13px;color:#605b70}.cnote{display:none}.card:has(input[value=cloud]:checked) .cnote{display:block}
+.lbox{display:none}.card:has(input[value=local]:checked) .lbox{display:block}
 .stop{background:#fbe1de;border:1px solid #e3a49c;color:#5e1a12;padding:.8rem 1rem;border-radius:10px;white-space:pre-wrap;margin:14px 0}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:6px 0 4px}
 .tile{background:#fff;border:1px solid #e0dde9;border-radius:10px;padding:16px 18px;border-left:6px solid}
@@ -543,7 +550,8 @@ def kept_choices(fields) -> dict:
     k = {"tool": _text(fields, "tool"), "export_lang": _text(fields, "export_lang", "en"),
          "month": _text(fields, "month"), "language": _text(fields, "language", "en"),
          "commentary": _text(fields, "commentary", "rules"), "pdf": _text(fields, "pdf") == "1",
-         "allow": _text(fields, "allow"), "ask_again": _text(fields, "ask_again") == "1"}
+         "allow": _text(fields, "allow"), "ask_again": _text(fields, "ask_again") == "1",
+         "local_url": _text(fields, "local_url"), "local_model": _text(fields, "local_model")}
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", k["month"]):
         k["month"] = ""
     return k
@@ -552,7 +560,8 @@ def kept_choices(fields) -> dict:
 def keep_from_state(state: dict) -> dict:
     return {"tool": state["tool"], "export_lang": state["export_lang"], "month": state["month"],
             "language": state["language"], "commentary": state["commentary"], "pdf": state["pdf"],
-            "allow": "\n".join(state.get("allow", [])), "ask_again": state.get("ask_again", False)}
+            "allow": "\n".join(state.get("allow", [])), "ask_again": state.get("ask_again", False),
+            "local_url": state.get("local_url", ""), "local_model": state.get("local_model", "")}
 
 
 COMMENTARY_SHORT = {"rules": "Fixed rules (no AI)", "none": "Leave empty", "cloud": "Claude (cloud)",
@@ -594,7 +603,11 @@ def screen1(token: str, message: str = "", keep: dict | None = None) -> bytes:
 <div class="card"><h2><span class="num">3</span>The reports</h2>
 <div class="field" style="margin-top:0" role="radiogroup" aria-labelledby="lab-lang"><span class="lab" id="lab-lang">Report language</span><div class="choices">{langs}</div></div>
 <div class="field" role="radiogroup" aria-labelledby="lab-com"><span class="lab" id="lab-com">Who writes the commentary</span><div class="choices">{coms}</div>
-<div class="hint cnote">{e(CLOUD_NOTE)}</div></div>
+<div class="hint cnote">{e(CLOUD_NOTE)}</div>
+<div class="lbox"><div class="row" style="margin-top:14px">
+<div class="field"><label>Local model's address <input type=text name=local_url value="{e(k.get("local_url", ""))}" placeholder="{e(commentary_mod.DEFAULT_LOCAL_URL)}"></label></div>
+<div class="field"><label>Local model's name <input type=text name=local_model value="{e(k.get("local_model", ""))}" placeholder="{e(commentary_mod.DEFAULT_LOCAL_MODEL)}"></label></div></div>
+<div class="hint">Leave a box empty to use what it shows in grey. An address that is not this computer (127.0.0.1 or localhost) means the figures table is sent to that computer; the next screen says so before anything is sent.</div></div></div>
 <div class="field"><div class="choices"><label><input type=checkbox name=pdf value=1{" checked" if k.get("pdf") else ""}>Also make PDF copies (needs LibreOffice)</label></div></div></div>
 <details class="more"{more_open}><summary><b>More options</b> &nbsp;&middot;&nbsp; staff names list, words that are not people, branding, hours file, ask the column questions again</summary>
 <div class="field"><label>Staff names list for the leak check (.txt, one name per line) <input type=file name=names_file></label>
@@ -610,7 +623,15 @@ team called "Berger"). Each word you add here is not treated as a name.</div></d
 <div class="go"><button type=submit>Check the files &rarr;</button><span class="small">Takes a few seconds. Nothing is made yet.</span></div>
 </form>"""
     return page("DeskScribe: your files", body, step=0, heading="Your files",
-                lead="Drop in this month's ticket export. Everything stays on this computer unless you choose Claude below.")
+                lead="Drop in this month's ticket export. Everything stays on this computer unless you choose Claude below "
+                     "or give the local model an address on another computer.")
+
+
+def _remote_model_host(state: dict) -> str | None:
+    """The other computer this run's local model address points to, if it does (the commentary's own test)."""
+    if state["commentary"] != "local":
+        return None
+    return commentary_mod.remote_host(state.get("local_url") or commentary_mod.DEFAULT_LOCAL_URL)
 
 
 def screen2(token: str, run: Path, state: dict, message: str = "") -> bytes:
@@ -633,7 +654,12 @@ def screen2(token: str, run: Path, state: dict, message: str = "") -> bytes:
                  + f'</ul><p class="note">Saved in: {e(state.get("matches_path", ""))}</p></details>')
     idle = (f'<p class="note">In the export but with nothing in {e(state["month"])} (not included): '
             f'{e(", ".join(state["idle"]))}</p>') if state["idle"] else ""
-    body = f"""{stop_box(message) if message else ""}
+    host = _remote_model_host(state)
+    away = (f'<div class="card"><span class="warn"><b>The local model&#x27;s address is not this computer.</b> When '
+            f'you press Make reports, data is sent to {e(host)}: the figures table only.</span>'
+            f'<p class="note">That is the figures with their labels, and the ticket type, channel and priority names. '
+            f'Hours and absence are not sent. If you did not mean this, start again.</p></div>') if host else ""
+    body = f"""{stop_box(message) if message else ""}{away}
 <form method=post action="/make/{e(run.name)}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Making reports... (about 15 seconds per client)';">
 <input type=hidden name=token value="{e(token)}">
 <fieldset class="clients"><legend>Clients</legend>{boxes or "<p>No client has tickets in this month.</p>"}</fieldset>{idle}
@@ -734,6 +760,9 @@ def screen3(run: Path, state: dict) -> bytes:
     if state["commentary"] == "cloud":
         sent = ("Because you chose Claude (cloud), only the figures tables went to Claude, one call per client: "
                 + e(commentary_mod.SENT_CLOUD) + ". Nothing else was sent.")
+    elif _remote_model_host(state):
+        sent = ("Because the local model's address is not this computer, data was sent to "
+                f"{e(_remote_model_host(state))}: the figures table only, one call per client. Nothing else was sent.")
     else:
         sent = "Nothing was sent anywhere: everything stayed on this computer."
     log = "<br>".join(e(x) for x in state["log"])

@@ -63,6 +63,7 @@ PDF copies need [LibreOffice](https://www.libreoffice.org/).
 - Figures are calculated by the code. Commentary comes from fixed rules unless you choose a model.
 - A local model keeps everything on your computer.
 - `--local-url` and `--model` point it at any OpenAI-compatible local server, such as Ollama or LM Studio.
+  In the page, choose "Model on this laptop" and fill in the two boxes (empty boxes keep the defaults).
 - The optional cloud commentary (needs your own `ANTHROPIC_API_KEY`, and costs money) sends the figures table, with
   its labels and the ticket type, channel and priority names, to Anthropic. See `docs/report-rules.md`.
 - A leak check looks for names and other personal details before a report is written. It is a safety net, not a
@@ -110,7 +111,6 @@ None of these are built or promised.
 - Remember each client's SLA, branding and staff-names files from month to month.
 - Create and edit SLA and branding settings in the page instead of in `.toml` files.
 - A ready-made Windows download, built automatically with GitHub Actions.
-- Set the local model's address and name in the page.
 
 **Inputs and accuracy**
 
