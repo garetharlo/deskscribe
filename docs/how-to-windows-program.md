@@ -2,7 +2,7 @@
 
 ## 1. What DeskScribe is
 
-DeskScribe turns a ticket tool's CSV export into monthly client reports in Word (both a client copy and an internal copy), on this computer only. It works with exports from ServiceNow, Jira Service Management, TOPdesk, Freshservice, and Zendesk.
+DeskScribe turns a ticket tool's CSV or Excel (.xlsx) export into monthly client reports in Word (both a client copy and an internal copy), on this computer only. It works with exports from ServiceNow, Jira Service Management, TOPdesk, Freshservice, and Zendesk.
 
 ## 2. Getting started
 
@@ -34,7 +34,7 @@ If the browser does not open, copy that address from the black window and paste 
 The steps along the top of the page show where you are: Your files, Clients, Reports ready.
 
 1. Your files
-   - Box 1, "The ticket export": choose your CSV export file, the ticket tool, the month, and whether the export's
+   - Box 1, "The ticket export": choose your CSV or .xlsx export file, the ticket tool, the month, and whether the export's
      column names are in English or German (look at its first line: "Priority" is English, "Priorität" is German).
    - Box 2, "Settings for each client": the SLA settings files (.toml), one per client (a client without one is not
      built), and, if you have them, the service manager's notes files (.txt). After the first month, choose no file

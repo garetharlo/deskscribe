@@ -3,7 +3,25 @@
 Every ticket export (ServiceNow, Jira Service Management, TOPdesk, Freshservice, Zendesk, UCI 498 ...) is turned
 into this one format by a reader. The figure engine only ever sees this format.
 
-One CSV file, UTF-8, comma separated, one row per ticket, header row with exactly these column names.
+One CSV file, UTF-8, comma separated, one row per ticket, header row with exactly these column names. An Excel
+`.xlsx` file with the same columns works too (see below).
+
+## Excel (`.xlsx`) files
+
+A ticket tool's export, or a file in this format, may be an `.xlsx` workbook. It is read in memory, read-only; nothing
+is converted on disk and no formula is run.
+
+- The tickets must be on one sheet. Data on a second sheet (hidden or not), or only on a hidden sheet, stops the read.
+- The header is the first row that is not empty. Hidden and filtered rows are read, as in a CSV saved from Excel.
+- A date cell is read from its stored date and time, however it is displayed.
+- A whole number is read without decimals. A zero-padded number format (`000000`) keeps its zeros.
+- A formula is read by its saved result.
+- These stop the read, with the row and column, when they are in a column that is used: a formula with no saved result,
+  an Excel error, a time or duration, a date where text or a number is expected, a plain number in a date column, a
+  number in a text column that may not be what Excel shows (special format, decimals, over 15 digits), and, in a
+  tool's export, a date column holding both real dates and text.
+- Old `.xls` files, password-protected files and very large files stop the read.
+- The hours file is CSV only.
 
 | Column | Required | Type | Meaning |
 |---|---|---|---|

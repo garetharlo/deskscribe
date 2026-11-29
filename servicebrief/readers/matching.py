@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-from servicebrief.readers.mapped import UTF8_LETTER, ReaderStop, _parse_date, read_text
+from servicebrief.readers import xlsx
+from servicebrief.readers.mapped import UTF8_LETTER, ReaderStop, _parse_date, excel_problems, read_excel, read_text
 
 VERSION = 1
 MAX_VALUES = 15  # more unknown values than this in one column = probably the wrong column
@@ -366,17 +367,9 @@ def _date_words(fmt: str, example: str) -> str:
     return f"'{example}' means {dt.day} {dt:%B %Y}, {dt:%H:%M}{tz}"
 
 
-def questions(path: str | Path, base: dict, matches: dict | None = None) -> list[Question]:
-    """What cannot be placed in this export with the map and the saved answers. Empty = it fits.
-
-    Raises CannotMatch when no answer could fix it (an Excel file, dates in an unknown form, ...)."""
-    matches = matches or new_matches("")
-    m = effective(base, matches)
-    p = Path(path)
+def _csv_table(p: Path, m: dict, matches: dict) -> "list[list[str]] | Question":
+    """The CSV export's lines, or the one question (encoding, separator) to answer before they can be read."""
     data = p.read_bytes()
-    if data[:4] == b"PK\x03\x04":
-        raise CannotMatch(f"{p.name} is an Excel file. Open it in Excel and save it as CSV (File > Save as > "
-                          f"'CSV UTF-8'), then use the CSV file.")
     try:
         text, _ = read_text(p, m)
     except ReaderStop as e:
@@ -386,10 +379,10 @@ def questions(path: str | Path, base: dict, matches: dict | None = None) -> list
             raise CannotMatch(f"{p.name} is UTF-8 text with a broken byte. Save it again as 'CSV UTF-8' (or open "
                               f"and save it in Excel), then use the new file.") from e
         first = data.splitlines()[0][:150].decode("cp1252", "replace") if data else ""
-        return [Question("encoding", "The file is not saved as UTF-8 text. Is the first line shown right here?",
-                         [("cp1252", f"Yes, read it as Windows text: {first}")],
-                         "Exports from ServiceNow and from Excel on Windows are often saved this way. If the "
-                         "line looks wrong, save the export as 'CSV UTF-8' instead and start again.")]
+        return Question("encoding", "The file is not saved as UTF-8 text. Is the first line shown right here?",
+                        [("cp1252", f"Yes, read it as Windows text: {first}")],
+                        "Exports from ServiceNow and from Excel on Windows are often saved this way. If the "
+                        "line looks wrong, save the export as 'CSV UTF-8' instead and start again.")
     delim = m.get("delimiter", ",")
     try:
         table = [r for r in csv.reader(io.StringIO(text, newline=""), delimiter=delim, strict=True)]
@@ -407,10 +400,32 @@ def questions(path: str | Path, base: dict, matches: dict | None = None) -> list
                     others.append((d, f"{DELIMITERS[d]}: {len(head)} columns, starting "
                                       + ", ".join(f"'{h.strip()}'" for h in head[:4])))
         if others:
-            return [Question("delimiter", "The columns are not separated the way this tool usually does it. "
-                                          "How are they separated?", others)]
-    header = [h.strip() for h in table[0]]
-    rows = [r for r in table[1:] if len(r) == len(header) and any(c.strip() for c in r)]
+            return Question("delimiter", "The columns are not separated the way this tool usually does it. "
+                                         "How are they separated?", others)
+    return table
+
+
+def questions(path: str | Path, base: dict, matches: dict | None = None) -> list[Question]:
+    """What cannot be placed in this export with the map and the saved answers. Empty = it fits.
+
+    Raises CannotMatch when no answer could fix it (an unreadable Excel file or cell, dates in an unknown form,
+    ...)."""
+    matches = matches or new_matches("")
+    m = effective(base, matches)
+    p = Path(path)
+    excel = xlsx.is_excel(p)
+    if excel:  # no encoding or separator to ask about
+        try:
+            header, numbered = read_excel(p, m.get("tool", ""))
+        except ReaderStop as e:
+            raise CannotMatch(str(e)) from e
+        rows = [r for _, r in numbered if any(c.strip() for c in r)]
+    else:
+        table = _csv_table(p, m, matches)
+        if isinstance(table, Question):
+            return [table]
+        header = [h.strip() for h in table[0]]
+        rows = [r for r in table[1:] if len(r) == len(header) and any(c.strip() for c in r)]
     col_of = {h: i for i, h in reversed(list(enumerate(header)))}
     reverse = {to: k for k, to in matches.get("columns", {}).items() if to}
 
@@ -458,6 +473,10 @@ def questions(path: str | Path, base: dict, matches: dict | None = None) -> list
         out.append(q)
     if out:
         return out  # dates and values are asked once every column is in place
+    if excel:
+        why = excel_problems(header, numbered, m)
+        if why:
+            raise CannotMatch(f"{p.name} cannot be read safely:\n{why}")
 
     # Dates: every date in the columns the map reads must fit one form.
     formats = m.get("date_formats") or [m.get("date_format", "%Y-%m-%d %H:%M:%S")]
@@ -465,6 +484,7 @@ def questions(path: str | Path, base: dict, matches: dict | None = None) -> list
     for s in m.get("flag_from_target", {}).values():
         date_cols += [s["done"], s["target"]]
     values = [r[col_of[c]].strip() for c in dict.fromkeys(date_cols) for r in rows if r[col_of[c]].strip()]
+    values = [v for v in values if not isinstance(v, xlsx.DateCell)]  # Excel date cells need no question
     drop_tz = m.get("drop_timezone", False)
 
     def fits(fmts):

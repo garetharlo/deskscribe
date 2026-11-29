@@ -15,6 +15,7 @@ Helpers `rate_value()`, `is_small()` and `describe_rate()` turn them into what a
 from __future__ import annotations
 
 import csv
+import io
 import math
 import statistics
 from datetime import datetime, timedelta
@@ -24,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from servicebrief.sla_settings import SlaSettings
-from servicebrief.ticket_format import DATETIME_FORMAT, check_file
+from servicebrief.ticket_format import DATETIME_FORMAT, check_file, read_text
 
 SMALL_SAMPLE = 10
 PRIORITIES = ("P1", "P2", "P3", "P4")
@@ -79,11 +80,11 @@ def load(path: str | Path) -> tuple[pd.DataFrame, list[dict[str, str]]]:
     if problems:
         shown = "\n".join(problems[:20])
         raise InvalidTickets(f"{len(problems)} problem(s) in {path}:\n{shown}")
-    df = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8")
+    text, _ = read_text(path)  # CSV, or .xlsx turned into the same text in memory
+    df = pd.read_csv(io.StringIO(text, newline=""), dtype=str, keep_default_na=False)
     for col in ("opened_at", "first_response_at", "resolved_at", "closed_at"):
         df[col] = pd.to_datetime(df[col].replace("", None), format=DATETIME_FORMAT)
-    with open(path, newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+    rows = list(csv.DictReader(io.StringIO(text, newline="")))
     return df, rows
 
 

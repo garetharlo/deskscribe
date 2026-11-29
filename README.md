@@ -20,9 +20,12 @@ The client copy for a made-up company, built from made-up data:
 
 ## What it reads
 
-CSV exports from ServiceNow, Jira Service Management, TOPdesk, Freshservice and Zendesk (English or German column
-names). If your columns differ, the page asks you to match them. Product names belong to their owners; this project
-is not affiliated with any of them.
+CSV or Excel (`.xlsx`) exports from ServiceNow, Jira Service Management, TOPdesk, Freshservice and Zendesk (English
+or German column names). If your columns differ, the page asks you to match them. Product names belong to their
+owners; this project is not affiliated with any of them.
+
+An `.xlsx` file needs its tickets on one sheet. Old `.xls` files must be saved as `.xlsx` or CSV first, and the hours
+file is still CSV only. See `docs/ticket-format.md`.
 
 ## Try it
 
@@ -120,7 +123,6 @@ None of these are built or promised.
 
 **Inputs and accuracy**
 
-- Read Excel (`.xlsx`) ticket exports directly.
 - Support more ticket tools, such as HaloPSA, ConnectWise, Autotask or ManageEngine.
 - Leave "waiting for customer" time out when SLA times are worked out from the ticket times.
 

@@ -6,6 +6,8 @@ A new ticket tool = a new map, not new code. The reader:
   - returns rows that break the common format as rejects with the reason (the caller must report them);
   - returns notes for the report on anything worked out or not provided (e.g. "SLA flag worked out from target date").
 
+The export is a CSV file or an Excel .xlsx workbook (xlsx.py): both give the same table of text cells.
+
 Map keys (all optional except `columns.ticket_id`, `dates.opened_at`, `values.priority`, `values.status`,
 `values.type` and a client source):
   tool, delimiter, encoding (one name, or a list tried in order: "utf-8-sig" first, then e.g. "cp1252"),
@@ -37,6 +39,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from servicebrief.readers import xlsx
 from servicebrief.ticket_format import COLUMNS, DATETIME_FORMAT, check_row
 
 MAPS = Path(__file__).resolve().parent / "maps"
@@ -65,9 +68,6 @@ def read_text(path: str | Path, m: dict) -> tuple[str, str]:
     encodings = m.get("encoding", "utf-8-sig")
     encodings = [encodings] if isinstance(encodings, str) else list(encodings)
     data = Path(path).read_bytes()
-    if data[:4] == b"PK\x03\x04":
-        raise ReaderStop(f"{name} export {Path(path).name} is an Excel file. Open it in Excel and save it as CSV "
-                         f"(File > Save as > 'CSV UTF-8'), then use the CSV file.")
     error = None
     for enc in encodings:
         try:
@@ -87,6 +87,8 @@ def read_text(path: str | Path, m: dict) -> tuple[str, str]:
 
 
 def _parse_date(value: str, formats: list[str], drop_tz: bool, offsets: set[str] | None = None) -> datetime:
+    if isinstance(value, xlsx.DateCell):
+        return value.when  # an Excel date cell needs no format
     last_error = None
     for fmt in formats:
         try:
@@ -106,26 +108,66 @@ def _is_whole(v: str) -> bool:
     return v.isascii() and v.isdigit()
 
 
+def read_excel(path: str | Path, name: str) -> tuple[list[str], list]:
+    """The header and [(row number, cells)] of an .xlsx export; a ReaderStop in plain words otherwise."""
+    try:
+        header, rows = xlsx.read_table(path)
+    except xlsx.Unreadable as e:
+        raise ReaderStop(f"{name} export: {e}") from e
+    if not header:
+        raise ReaderStop(f"{name} export {Path(path).name} is empty")
+    return [h.strip() for h in header], rows
+
+
+def excel_problems(header: list[str], rows: list, m: dict, with_client: bool = True) -> str:
+    """Why the map's columns of an .xlsx export cannot be read ('' = they can)."""
+    dates = set(m.get("dates", {}).values())
+    for spec in m.get("flag_from_target", {}).values():
+        dates |= {spec["done"], spec["target"]}
+    if m.get("resolved_from_closed") and "done_at" in m:
+        dates.add(m["done_at"]["column"])
+    text = set(m.get("columns", {}).values())
+    if with_client and "column" in m.get("client", {}):
+        text.add(m["client"]["column"])
+    numbers = {s["column"] for s in m.get("counts", {}).values()} | set(m.get("minutes_after_open", {}).values())
+    used = dates | text | numbers
+    for key in ("person_columns", "email_columns", "more_person_columns"):
+        used |= set(m.get(key, []))
+    for section in ("values", "flags", "yes_no_counts"):
+        used |= {s["column"] for s in m.get(section, {}).values() if "fixed" not in s}
+    if "tags" in m:
+        used.add(m["tags"]["column"])
+    found = xlsx.cell_problems(header, rows, used, dates, text, numbers)
+    return xlsx.cell_stop(found) if found else ""
+
+
 def read(path: str | Path, tool: str, client: str | None = None, mapping: dict | None = None,
          allow_rejects: bool = False):
     """Read one export. Returns (rows, rejects, names, notes).
 
     Raises ReaderStop on a missing column, an unknown value, a bad date, an unexpected time zone, a row with the
-    wrong number of cells, a repeated column that is not a tag column, or a file in the wrong encoding.
+    wrong number of cells, a repeated column that is not a tag column, a file in the wrong encoding, or an Excel
+    file or cell that cannot be read without guessing.
     Rows that break the common format also stop the read unless allow_rejects=True; then they come back in
     `rejects` with the reason, and the caller must report every one of them.
     """
     m = mapping or load_map(tool)
     name = m.get("tool", tool)
-    text, _ = read_text(path, m)
-    try:  # strict: an unclosed quote must stop, never swallow the following tickets into one cell
-        table = list(csv.reader(io.StringIO(text, newline=""), delimiter=m.get("delimiter", ","), strict=True))
-    except csv.Error as e:
-        raise ReaderStop(f"{name} export {path} has a broken quote mark ({e}); a text cell is not closed, so tickets "
-                         f"after it cannot be told apart. Export again, or fix the quote in the file.") from e
-    if not table:
-        raise ReaderStop(f"{name} export {path} is empty")
-    header = [h.strip() for h in table[0]]
+    excel = xlsx.is_excel(path)
+    if excel:
+        header, numbered = read_excel(path, name)
+    else:
+        text, _ = read_text(path, m)
+        try:  # strict: an unclosed quote must stop, never swallow the following tickets into one cell
+            table = list(csv.reader(io.StringIO(text, newline=""), delimiter=m.get("delimiter", ","), strict=True))
+        except csv.Error as e:
+            raise ReaderStop(f"{name} export {path} has a broken quote mark ({e}); a text cell is not closed, so "
+                             f"tickets after it cannot be told apart. Export again, or fix the quote in the "
+                             f"file.") from e
+        if not table:
+            raise ReaderStop(f"{name} export {path} is empty")
+        header = [h.strip() for h in table[0]]
+        numbered = list(enumerate(table[1:], start=2))
     formats = m.get("date_formats") or [m.get("date_format", DATETIME_FORMAT)]
     drop_tz = m.get("drop_timezone", False)
     allowed_offsets = set(m.get("allowed_offsets", []))
@@ -158,6 +200,10 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
     ambiguous = [h for h in repeated if h in needed and h != tag_column and h not in person_like]
     if ambiguous:
         raise ReaderStop(f"{name} export {path}: column(s) {ambiguous} appear more than once; cannot tell which to use")
+    if excel:
+        why = excel_problems(header, numbered, m, with_client=client is None)
+        if why:
+            raise ReaderStop(f"{name} export {path} cannot be read safely:\n{why}")
 
     unknown: dict[str, set[str]] = {}
     bad_dates: list[str] = []
@@ -172,7 +218,7 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
     duplicates: list[str] = []
     seen_keys: dict[tuple[str, str], int] = {}
 
-    for line, cells in enumerate(table[1:], start=2):
+    for line, cells in numbered:
         if not any(c.strip() for c in cells):
             continue  # a fully empty line (often the last line of an Excel export)
         if len(cells) != len(header):
@@ -348,7 +394,8 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
             notes.append(f"{target}: from the '{tag}' tag; tickets without the tag count as false")
     for target in m.get("not_in_export", []):
         notes.append(f"{target}: not in this export, shown as 'not provided'")
-    if any("%S" not in f for f in formats):
+    has_seconds = excel and any(isinstance(c, xlsx.DateCell) and c.when.second for _, cells in numbered for c in cells)
+    if any("%S" not in f for f in formats) and not has_seconds:
         notes.append("times in this export have no seconds; resolution times are to the minute")
     return rows, rejects, names, notes
 

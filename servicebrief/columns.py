@@ -1,6 +1,6 @@
 """Step 16: read a ticket tool's export into the common format, matching your columns on the way.
 
-    python -m servicebrief.columns --export EXPORT.csv --tool servicenow [--column-names de]
+    python -m servicebrief.columns --export EXPORT.csv|EXPORT.xlsx --tool servicenow [--column-names de]
         --matches my_columns_servicenow.json --out tickets_common.csv [--names staff.txt] [--ask-again]
         [--no-questions]
 
@@ -115,7 +115,7 @@ def run(export: str | Path, tool: str, matches_path: str | Path, out: str | Path
 def main(argv=None, ask=input, say=print) -> int:
     ap = argparse.ArgumentParser(prog="python -m servicebrief.columns",
                                  description="Read a ticket tool's export, matching your columns (answers saved).")
-    ap.add_argument("--export", required=True, help="the ticket tool's CSV export")
+    ap.add_argument("--export", required=True, help="the ticket tool's export (CSV or .xlsx)")
     ap.add_argument("--tool", required=True, choices=TOOLS)
     ap.add_argument("--column-names", choices=("en", "de"), default="en",
                     help="language of the export's column names (look at its first line), not the report language")

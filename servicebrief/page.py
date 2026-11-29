@@ -798,7 +798,7 @@ def screen1(token: str, message: str = "", keep: dict | None = None, store: Path
 <form method=post action="/check" enctype="multipart/form-data" oninput="{AWAY_JS}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Checking...';">
 <input type=hidden name=token value="{e(token)}">
 <div class="card"><h2><span class="num">1</span>The ticket export</h2>
-<label class="drop"><b>Choose the export file</b> (required)<br><span class="small">The CSV export from your ticket tool. You can also drag it onto the box below.</span>
+<label class="drop"><b>Choose the export file</b> (required)<br><span class="small">The CSV or Excel (.xlsx) export from your ticket tool. You can also drag it onto the box below.</span>
 <input type=file name=export required></label>
 <div class="row" style="margin-top:16px">
 <div class="field"><label>Ticket tool <select name=tool>{tools}</select></label></div>

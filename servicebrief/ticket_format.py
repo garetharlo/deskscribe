@@ -5,6 +5,7 @@ The checker never fixes or drops rows: it returns every problem it finds, so a c
 from __future__ import annotations
 
 import csv
+import io
 from datetime import datetime
 from pathlib import Path
 
@@ -72,25 +73,54 @@ def check_row(row: dict[str, str], line: int) -> list[str]:
     return problems
 
 
+def read_text(path: str | Path) -> tuple[str, list[int] | None]:
+    """A common-format file as CSV text. An .xlsx file is turned into that text in memory (nothing is written), and
+    its Excel row numbers come with it. Raises readers.xlsx.Unreadable."""
+    from servicebrief.readers import xlsx  # here: this module stands alone for a CSV file
+
+    if not xlsx.is_excel(path):
+        with open(path, newline="", encoding="utf-8") as f:
+            return f.read(), None
+    header, rows = xlsx.read_table(path)
+    names = [h.strip() for h in header]
+    text = {"ticket_id", "client", "category", "subcategory", "assignment_group", "short_description"}
+    found = xlsx.cell_problems(names, rows, set(COLUMNS), set(DATETIME_COLUMNS), text, set(COUNT_COLUMNS),
+                               mixed=False)  # a text date must be YYYY-MM-DD here, so it cannot be misread
+    if found:
+        raise xlsx.Unreadable(xlsx.cell_stop(found))
+    out = io.StringIO(newline="")
+    writer = csv.writer(out)
+    if header:
+        writer.writerow(header)
+    writer.writerows(cells for _, cells in rows)
+    return out.getvalue(), [n for n, _ in rows]
+
+
 def check_file(path: str | Path) -> list[str]:
-    """Check a whole common-format CSV. Returns every problem found (empty list = the file is valid)."""
+    """Check a whole common-format file (CSV or .xlsx). Returns every problem found (empty list = it is valid)."""
+    from servicebrief.readers import xlsx
+
+    try:
+        content, numbers = read_text(path)
+    except xlsx.Unreadable as e:
+        return [str(e)]
     problems: list[str] = []
-    with open(path, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        header = reader.fieldnames or []
-        if header != COLUMNS:
-            missing = [c for c in COLUMNS if c not in header]
-            extra = [c for c in header if c not in COLUMNS]
-            problems.append(f"header does not match the format (missing {missing}, extra {extra}, "
-                            f"or wrong order)")
-            return problems
-        seen: set[tuple[str, str]] = set()
-        for line, row in enumerate(reader, start=2):
-            problems.extend(check_row(row, line))
-            key = (row.get("client") or "", row.get("ticket_id") or "")
-            if key in seen:
-                problems.append(f"line {line}: ticket_id '{key[1]}' appears twice for client '{key[0]}'")
-            seen.add(key)
+    reader = csv.DictReader(io.StringIO(content, newline=""))
+    header = reader.fieldnames or []
+    if header != COLUMNS:
+        missing = [c for c in COLUMNS if c not in header]
+        extra = [c for c in header if c not in COLUMNS]
+        problems.append(f"header does not match the format (missing {missing}, extra {extra}, "
+                        f"or wrong order)")
+        return problems
+    seen: set[tuple[str, str]] = set()
+    for index, row in enumerate(reader):
+        line = numbers[index] if numbers else index + 2
+        problems.extend(check_row(row, line))
+        key = (row.get("client") or "", row.get("ticket_id") or "")
+        if key in seen:
+            problems.append(f"line {line}: ticket_id '{key[1]}' appears twice for client '{key[0]}'")
+        seen.add(key)
     return problems
 
 
