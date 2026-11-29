@@ -9,6 +9,15 @@ It runs on your own computer. For each client it makes two copies: one for the c
 **Status:** an early project, shared as it is. It has been built and tested with made-up data and small public or
 trial samples, not used in production. It is not actively maintained. Check every figure before you send a report.
 
+## Example report
+
+The client copy for a made-up company, built from made-up data:
+
+- English: [PDF](examples/example-report-english.pdf), [Word](examples/example-report-english.docx)
+- German: [PDF](examples/example-report-german.pdf), [Word](examples/example-report-german.docx)
+
+![The first three pages of the English example report](examples/preview.png)
+
 ## What it reads
 
 CSV exports from ServiceNow, Jira Service Management, TOPdesk, Freshservice and Zendesk (English or German column
