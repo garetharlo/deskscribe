@@ -719,7 +719,8 @@ def sla_by_priority(
                     else:
                         pct_text = _fmt_percent(rate, lang)
                         label_text = tr("{pct} below", lang).format(pct=pct_text) if is_below else pct_text
-                    if target is not None and 0.0 <= target - rate <= 0.06 + 1e-9:
+                    # The label is about 0.08 high and starts 0.02 above the bar: a target line within 0.11 would cross it.
+                    if target is not None and 0.0 <= target - rate <= 0.11 + 1e-9:
                         label_y = target + 0.02
                     else:
                         label_y = rate + 0.02
