@@ -150,3 +150,28 @@ def test_the_boxes_do_not_get_round_the_token_or_host_check(server):
     fields = {"tool": "common", "month": MONTH, "commentary": "local", "local_url": REMOTE}
     assert post_check(server, dict(fields, token="wrong"), [])[0] == 403
     assert post_check(server, fields, [], host="evil.example.com")[0] == 403
+
+
+BADGE = '<div class="lock">&#128274; Stays on this computer</div>'
+NO_BADGE = '<div class="lock" hidden>'
+
+
+def test_no_stays_here_badge_or_label_for_another_computer(server, demo_rows, monkeypatch):
+    monkeypatch.setattr(commentary, "local_answer", lambda *a, **kw: (_ for _ in ()).throw(
+        commentary.DraftFailed("the local model's answer was not in the expected form")))
+    run_id = location_run(check(server, demo_rows, local_url=REMOTE))
+    screens = [request(server, "GET", f"/run/{run_id}")[2]]
+    assert _make(server, run_id, [0])[0] == 303
+    screens.append(request(server, "GET", f"/run/{run_id}")[2])
+    screens.append(check(server, demo_rows, local_url=REMOTE, month="bad")[2])  # screen 1 again after a stop
+    for text in screens:
+        assert NO_BADGE in text and BADGE not in text
+    assert '<span id="local-name">Model on another computer</span>' in screens[-1]
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8890/v1", "http://localhost:1234/v1", ""])
+def test_badge_stays_for_this_computer(server, demo_rows, url):
+    run_id = location_run(check(server, demo_rows, local_url=url))
+    for text in (request(server, "GET", f"/run/{run_id}")[2], check(server, demo_rows, local_url=url, month="x")[2],
+                 request(server, "GET", "/")[2]):
+        assert BADGE in text and NO_BADGE not in text and "Model on another computer</span>" not in text

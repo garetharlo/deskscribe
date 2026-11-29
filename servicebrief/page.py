@@ -45,7 +45,7 @@ TOOLS = (("servicenow", "ServiceNow"), ("jira", "Jira Service Management"), ("to
          ("freshservice", "Freshservice"), ("zendesk", "Zendesk"),
          ("common", "Already in DeskScribe's common format"))
 COMMENTARY = (("rules", "Written by fixed rules (no AI)"), ("none", "Leave empty"),
-              ("local", "Laptop's local model"), ("cloud", "Claude (cloud)"))
+              ("local", "Local model"), ("cloud", "Claude (cloud)"))
 IMAGES = (".png", ".jpg", ".jpeg")
 TYPES = {".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
          ".pdf": "application/pdf",
@@ -517,9 +517,11 @@ select,input[type=month],input[type=text],textarea,input[type=file],input[type=f
 STEPS = ("Your files", "Clients", "Reports ready")
 
 
-def page(title: str, body: str, step: int | None = None, heading: str = "", lead: str = "") -> bytes:
+def page(title: str, body: str, step: int | None = None, heading: str = "", lead: str = "",
+         away: bool = False) -> bytes:
     """One screen: the DeskScribe bar, the step bar (when step is given), a heading, a lead line and the body.
-    `lead` is HTML the caller has already escaped."""
+    `lead` is HTML the caller has already escaped. `away`: the local model's address is another computer, so the
+    "Stays on this computer" badge is not shown."""
     e = html.escape
     steps = ""
     if step is not None:
@@ -531,7 +533,7 @@ def page(title: str, body: str, step: int | None = None, heading: str = "", lead
             f"<style>{CSS}</style></head><body>"
             '<div class="bar"><div class="wrap"><div><div class="mark">Desk<span>Scribe</span></div>'
             '<div class="tag">Monthly service reports, made on this computer</div></div>'
-            '<div class="lock">&#128274; Stays on this computer</div></div></div>'
+            f'<div class="lock"{" hidden" if away else ""}>&#128274; Stays on this computer</div></div></div>'
             f'<div class="wrap">{steps}<h1>{e(heading or title)}</h1>{lead_html}'
             f"{body}</div></body></html>").encode("utf-8")
 
@@ -568,14 +570,35 @@ COMMENTARY_SHORT = {"rules": "Fixed rules (no AI)", "none": "Leave empty", "clou
                     "local": "Model on this laptop"}
 
 
+def _model_away(choices: dict) -> bool:
+    """True when the local model is chosen and its address is not this computer (screen-1 choices or run state)."""
+    url = choices.get("local_url", "")
+    if choices.get("commentary") != "local" or not url:
+        return False
+    try:
+        return not commentary_mod._is_this_computer(url)
+    except ValueError:  # an address that cannot be read: do not claim it is this computer
+        return True
+
+
+# Screen 1 only (the form's oninput): the badge and the choice's name follow what is typed, as _model_away does
+AWAY_JS = (r"var u=this.local_url.value.trim(),m=u.match(/^https?:\/\/(\[[^\]]*\]|[^\/:]*)/i),"
+           r"h=m?m[1].toLowerCase().replace(/^\[|\]$/g,'').replace(/\.+$/,''):'',"
+           r"away=this.commentary.value==='local'&&u!==''&&!(h==='127.0.0.1'||h==='localhost'||h==='::1'||"
+           r"h.endsWith('.localhost'));document.querySelector('.lock').hidden=away;"
+           r"document.getElementById('local-name').textContent=away?'Model on another computer':'Model on this laptop'")
+
+
 def screen1(token: str, message: str = "", keep: dict | None = None) -> bytes:
     e = html.escape
     k = keep or {}
     tools = _options(TOOLS, k.get("tool", ""))
     com_now = k.get("commentary") or "rules"
+    away = _model_away(k)
+    short = {v: e(COMMENTARY_SHORT.get(v, n)) for v, n in COMMENTARY}
+    short["local"] = f'<span id="local-name">{"Model on another computer" if away else short["local"]}</span>'
     coms = "".join(f'<label title="{e(n)}"><input type=radio name=commentary value="{v}"'
-                   f'{" checked" if v == com_now else ""}>{e(COMMENTARY_SHORT.get(v, n))}</label>'
-                   for v, n in COMMENTARY)
+                   f'{" checked" if v == com_now else ""}>{short[v]}</label>' for v, n in COMMENTARY)
     lang_now = k.get("language", "en")
     langs = "".join(f'<label><input type=radio name=language value="{v}"{" checked" if v == lang_now else ""}>'
                     f'{e(n)}</label>' for v, n in COLUMN_LANGS)
@@ -584,7 +607,7 @@ def screen1(token: str, message: str = "", keep: dict | None = None) -> bytes:
              'files again.</b></p>') if message else ""
     more_open = " open" if (k.get("allow") or k.get("ask_again")) else ""
     body = f"""{stop_box(message) if message else ""}{again}
-<form method=post action="/check" enctype="multipart/form-data" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Checking...';">
+<form method=post action="/check" enctype="multipart/form-data" oninput="{AWAY_JS}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Checking...';">
 <input type=hidden name=token value="{e(token)}">
 <div class="card"><h2><span class="num">1</span>The ticket export</h2>
 <label class="drop"><b>Choose the export file</b> (required)<br><span class="small">The CSV export from your ticket tool. You can also drag it onto the box below.</span>
@@ -622,7 +645,7 @@ team called "Berger"). Each word you add here is not treated as a name.</div></d
 </details>
 <div class="go"><button type=submit>Check the files &rarr;</button><span class="small">Takes a few seconds. Nothing is made yet.</span></div>
 </form>"""
-    return page("DeskScribe: your files", body, step=0, heading="Your files",
+    return page("DeskScribe: your files", body, step=0, heading="Your files", away=away,
                 lead="Drop in this month's ticket export. Everything stays on this computer unless you choose Claude below "
                      "or give the local model an address on another computer.")
 
@@ -667,7 +690,7 @@ def screen2(token: str, run: Path, state: dict, message: str = "") -> bytes:
 <div class="go"><button type=submit>Make reports &rarr;</button><a class="btn ghost" href="/">Start again</a></div></form>"""
     lead = (f'Read <b>{state["rows_read"]}</b> ticket row(s). {state["names_count"]} name(s) go into the leak check. '
             "Untick any client you do not want a report for.")
-    return page("DeskScribe: clients", body, step=1, heading="Clients", lead=lead)
+    return page("DeskScribe: clients", body, step=1, heading="Clients", lead=lead, away=_model_away(state))
 
 
 def screen_match(token: str, run: Path, state: dict, message: str = "", given: list[dict] | None = None) -> bytes:
@@ -706,7 +729,8 @@ def screen_match(token: str, run: Path, state: dict, message: str = "", given: l
 <div class="go"><button type=submit>Save my answers and continue &rarr;</button><a class="btn ghost" href="/">Start again</a></div></form>"""
     lead = (f"The export does not fully fit the {e(tool)} map. Answer these and the answers are saved for next "
             "month. Nothing is guessed.")
-    return page("DeskScribe: match your columns", body, step=0, heading="Match your columns", lead=lead)
+    return page("DeskScribe: match your columns", body, step=0, heading="Match your columns", lead=lead,
+                away=_model_away(state))
 
 
 def _file_label(name: str) -> str:
@@ -779,7 +803,7 @@ def screen3(run: Path, state: dict) -> bytes:
 <p class="small" style="margin-top:14px">The files are on this computer in: {e(str(run.resolve()))}<br>{sent}</p>
 {logged}
 <div class="go"><a class="btn ghost" href="/">Start again</a></div>"""
-    return page("DeskScribe: done", body, step=2, heading="Reports ready", lead=lead)
+    return page("DeskScribe: done", body, step=2, heading="Reports ready", lead=lead, away=_model_away(state))
 
 
 # ---------------------------------------------------------------------------------------------------------------
