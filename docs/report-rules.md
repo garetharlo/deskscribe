@@ -197,6 +197,20 @@ prints the output path. Chart pictures go to a folder `<out stem>_charts` next t
 - The first screen lists what is remembered, where, and removes it. The names themselves are not shown. Removing does
   not delete the copies in earlier run folders.
 
+## Making and editing the files in the page
+- On the first screen, "SLA settings and branding for a client" opens a form for a client's name; each remembered
+  SLA settings or branding file also has an Edit button. A save is always remembered (the "Remember" tick is
+  about uploaded files).
+- The same strict readers check the file before it is kept. A bad value stops with the reason, keeps what was typed
+  and writes nothing. A logo chosen at that moment has to be chosen again.
+- Targets are typed as percentages (an empty box is `"none"`), holidays as one `year: dates` line per year. A new
+  SLA form starts with the example numbers of the command line's starting file and no holiday year.
+- An existing file is replaced only by the button "Save and replace the remembered one", and not if it changed after
+  the form was opened (the form then says so). With nothing changed, nothing is written.
+- A save rewrites the file. Comment lines are kept only at its top. A setting the readers do not know is not dropped:
+  the save stops and names it. A file that is not readable TOML cannot be edited here, and is left as it is.
+- An uploaded logo is kept as `logos/logo` or `logos/provider_logo` (`.png` or `.jpg`) beside the branding file.
+
 ## Branding (Step 12)
 - One TOML file per client (any file name): `python -m servicebrief.branding --client "<name>" --out FILE` writes a
   starting file (never overwrites). Only `client` is required; it must equal the report's client or the run stops.

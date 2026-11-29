@@ -45,6 +45,10 @@ The steps along the top of the page show where you are: Your files, Clients, Rep
      and logos, an hours file, and "Ask the column questions again". Most months you will not need these.
    Then click "Check the files".
 
+No SLA settings or branding file yet? At the bottom of the first page, open "SLA settings and branding for a
+client", type the client's name exactly as it is in the export, and fill in the form. What you save is
+remembered, so choose no file for it. Remembered files have an Edit button.
+
 2. Match your columns (only if needed)
    This appears only if your export does not fully match the tool's usual columns, dates, time zones or values (or
    if you ticked "Ask the column questions again"). Answer the questions and click "Save my answers and continue".

@@ -12,6 +12,7 @@ must carry the token made when the server started. No run is ever deleted: each 
 
 SLA settings, branding and the staff names list can be remembered for next month (remember.py), in a folder of this
 user. A remembered file is replaced only when the person chooses that, and removed only with its Remove button.
+A client's SLA settings and branding can also be made and edited in forms here (settings_edit.py).
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from servicebrief import batch, commentary as commentary_mod, figures, leakcheck
 from servicebrief import pdf as pdf_mod
 from servicebrief import remember as remember_mod
+from servicebrief import branding as branding_mod, settings_edit, sla_settings
 from servicebrief.readers import mapped, matching
 from servicebrief.readers.mapped import ReaderStop
 
@@ -43,6 +45,7 @@ DEFAULT_PORT = 8531
 DEFAULT_WORK = Path("out") / "page_runs"
 MAX_UPLOAD = 300 * 1024 * 1024  # bytes for the whole upload; tests lower it
 MAX_FORM = 1024 * 1024  # the clients form has no files
+MAX_SETTINGS = 20 * 1024 * 1024  # the settings form with its two logos (the reader's own limit is 2 MB each)
 MAX_ROUNDS = 6  # question rounds: columns, dates, time zones and values; a few at most
 
 TOOLS = (("servicenow", "ServiceNow"), ("jira", "Jira Service Management"), ("topdesk", "TOPdesk"),
@@ -643,6 +646,9 @@ td{padding:12px 14px;border-top:1px solid #e0dde9;vertical-align:top;font-size:1
 /* control edges at 3:1 or more (AGY review); card edges stay soft */
 select,input[type=month],input[type=text],textarea,input[type=file],input[type=file]::file-selector-button,.choices label,.btn.ghost,.files a{border-color:#857f99}
 .twrap{overflow-x:auto}td{overflow-wrap:break-word}.small,.note,.hint{overflow-wrap:anywhere}
+.acts{display:flex;gap:8px}.acts button{padding:8px 16px}
+.prio{min-width:680px}.prio th,.prio td{padding:8px;text-transform:none;letter-spacing:0}.prio td{vertical-align:middle}.prio select{min-width:164px}.prio input{min-width:60px}
+.ok{background:#e1f3e8;border:1px solid #a9d8bd;color:#1f6b40;padding:.8rem 1rem;border-radius:10px;margin:14px 0}
 @media (max-width:640px){.row,.tiles{grid-template-columns:1fr}}"""
 
 STEPS = ("Your files", "Clients", "Reports ready")
@@ -747,14 +753,19 @@ def _remembered_parts(token: str, store: Path, work: Path, opened: bool) -> tupl
             except (OSError, UnicodeDecodeError):
                 who += " (cannot be read)"
         what = _what(x["kind"], x["client"])
+        edit = "" if x["kind"] == "names" else (
+            f'<form method=post action="/edit"><input type=hidden name=token value="{e(token)}">'
+            f'<input type=hidden name=kind value="{x["kind"]}"><input type=hidden name=key value="{e(x["key"])}">'
+            f'<button class="btn ghost" type=submit aria-label="{e(f"Edit the {what}")}">Edit</button></form>')
         trs += (f'<tr><td>{e(label[:1].upper() + label[1:])}</td><td>{e(who)}</td><td>{x["saved"]}</td><td>'
+                f'<div class="acts">{edit}'
                 f'<form method=post action="/forget" onsubmit="return confirm({e(json.dumps(f"Remove the remembered {what}?"))})">'
                 f'<input type=hidden name=token value="{e(token)}"><input type=hidden name=kind value="{x["kind"]}">'
                 f'<input type=hidden name=key value="{e(x["key"])}">'
                 f'<button class="btn ghost" type=submit aria-label="{e(f"Remove the {what}")}">Remove</button>'
-                '</form></td></tr>')
+                '</form></div></td></tr>')
     listing = (f'<details class="more"{" open" if opened else ""}><summary><b>Files remembered on this computer</b> '
-               f'&nbsp;&middot;&nbsp; see or remove them</summary><div class="twrap"><table><tr><th>What</th>'
+               f'&nbsp;&middot;&nbsp; see, edit or remove them</summary><div class="twrap"><table><tr><th>What</th>'
                f'<th>For</th><th>Saved</th><th></th></tr>{trs}</table></div>'
                f'<p class="note">Kept in: {e(str(store.resolve()))}<br>To replace one, choose the new file above: the '
                'next screen asks before the old one is replaced. Removing one here does not remove the copies in '
@@ -763,7 +774,7 @@ def _remembered_parts(token: str, store: Path, work: Path, opened: bool) -> tupl
 
 
 def screen1(token: str, message: str = "", keep: dict | None = None, store: Path | None = None,
-            work: Path = DEFAULT_WORK, show_remembered: bool = False) -> bytes:
+            work: Path = DEFAULT_WORK, show_remembered: bool = False, saved: str = "") -> bytes:
     e = html.escape
     store = store or remember_mod.default_folder()
     line, listing = _remembered_parts(token, store, work, show_remembered or "remembered" in message)
@@ -782,7 +793,8 @@ def screen1(token: str, message: str = "", keep: dict | None = None, store: Path
     again = ('<p class="note"><b>Your choices are kept below, but the browser cannot keep files: please choose the '
              'files again.</b></p>') if message else ""
     more_open = " open" if (k.get("allow") or k.get("ask_again")) else ""
-    body = f"""{stop_box(message) if message else ""}{again}
+    done = f'<div class="ok" role="status">{e(saved)}</div>' if saved else ""
+    body = f"""{done}{stop_box(message) if message else ""}{again}
 <form method=post action="/check" enctype="multipart/form-data" oninput="{AWAY_JS}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Checking...';">
 <input type=hidden name=token value="{e(token)}">
 <div class="card"><h2><span class="num">1</span>The ticket export</h2>
@@ -796,7 +808,7 @@ def screen1(token: str, message: str = "", keep: dict | None = None, store: Path
 <div class="card"><h2><span class="num">2</span>Settings for each client</h2>
 <div class="row">
 <div class="field"><label>SLA settings files (.toml) <input type=file name=sla multiple accept=".toml"></label>
-<div class="hint">One per client. A client without one is not built. Several files are fine.</div></div>
+<div class="hint">One per client. A client without one is not built. Several files are fine. No file yet? Make one at the bottom of this page.</div></div>
 <div class="field"><label>Service manager's notes (.txt, optional) <input type=file name=notes multiple accept=".txt"></label>
 <div class="hint">Major incidents, actions and risks for the month.</div></div></div>
 <div class="field"><div class="choices"><label><input type=checkbox name=remember value=1{" checked" if k.get("remember", True) else ""}>Remember the SLA settings, branding and staff names files for next month</label></div>
@@ -822,10 +834,132 @@ team called "Berger"). Each word you add here is not treated as a name.</div></d
 <div class="field"><div class="choices"><label><input type=checkbox name=ask_again value=1{" checked" if k.get("ask_again") else ""}>Ask the column questions again (ignore my saved answers for this tool)</label></div></div>
 </details>
 <div class="go"><button type=submit>Check the files &rarr;</button><span class="small">Takes a few seconds. Nothing is made yet.</span></div>
-</form>{listing}"""
+</form>{_new_settings(token)}{listing}"""
     return page("DeskScribe: your files", body, step=0, heading="Your files", away=away,
                 lead="Drop in this month's ticket export. Everything stays on this computer unless you choose Claude below "
                      "or give the local model an address on another computer.")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# SLA settings and branding forms
+
+KIND_TITLES = {"sla": "SLA settings", "branding": "Branding"}
+CLOCK_WORDS = (("business", "Business hours"), ("24x7", "Around the clock"))
+TEMPLATE_WORDS = (("standard", "Standard"), ("compact", "Compact (narrow margins, small text)"))
+
+
+def _new_settings(token: str, name: str = "", opened: bool = False) -> str:
+    e = html.escape
+    buttons = "".join(f'<button class="btn ghost" type=submit name=kind value="{k}">{KIND_TITLES[k]}</button>'
+                      for k in settings_edit.KINDS)
+    return (f'<details class="more"{" open" if opened else ""}><summary><b>SLA settings and branding for a client</b> '
+            '&nbsp;&middot;&nbsp; make or edit them here, without writing a file</summary>'
+            f'<form method=post action="/edit"><input type=hidden name=token value="{e(token)}">'
+            '<div class="field"><label>Client&#x27;s name <input type=text name=client required maxlength=200 '
+            f'value="{e(name)}"></label><div class="hint">Exactly as it is in the ticket export. What is already '
+            'remembered for this client is opened for editing.</div></div><div class="go" style="margin:14px 0 4px">'
+            f'{buttons}</div></form></details>')
+
+
+def _box(name: str, v: dict, label: str, extra: str = "") -> str:
+    return (f'<div class="field"><label>{label} <input type=text name={name} value="{html.escape(v[name])}"{extra}>'
+            '</label></div>')
+
+
+def _cell(name: str, v: dict, label: str) -> str:
+    return f'<td><input type=text name={name} value="{html.escape(v[name])}" aria-label="{label}"></td>'
+
+
+def _sla_form(v: dict) -> str:
+    e = html.escape
+    days = "".join(f'<label><input type=checkbox name=days value={d}{" checked" if d in v["days"] else ""}>{d}</label>'
+                   for d in sla_settings.DAY_NAMES)
+    rows = ""
+    for p in sla_settings.PRIORITIES:
+        clocks = CLOCK_WORDS if v[f"{p}_clock"] in sla_settings.CLOCKS else (("", "(choose)"),) + CLOCK_WORDS
+        rows += (f'<tr><td><b>{p}</b></td>{_cell(f"{p}_respond", v, f"{p}: answer within, hours")}'
+                 f'{_cell(f"{p}_resolve", v, f"{p}: resolve within, hours")}'
+                 f'<td><select name={p}_clock aria-label="{p}: clock">{_options(clocks, v[f"{p}_clock"])}</select></td>'
+                 f'{_cell(f"{p}_response_target", v, f"{p}: target answered in time, percent")}'
+                 f'{_cell(f"{p}_resolution_target", v, f"{p}: target resolved in time, percent")}</tr>')
+    return f"""<div class="card"><h2><span class="num">1</span>Business hours</h2>
+<div class="field" style="margin-top:0" role="group" aria-labelledby="lab-days"><span class="lab" id="lab-days">Working days</span><div class="choices">{days}</div></div>
+<div class="row" style="margin-top:14px">{_box("start", v, "Day starts (for example 08:00)")}{_box("end", v, "Day ends (for example 18:00)")}</div></div>
+<div class="card"><h2><span class="num">2</span>Times and targets for each priority</h2>
+<div class="twrap"><table class="prio"><tr><th>Priority</th><th>Answer within (hours)</th><th>Resolve within (hours)</th><th>Clock</th><th>Target: answered in time (%)</th><th>Target: resolved in time (%)</th></tr>{rows}</table></div>
+<p class="note">Hours: 0.25 is 15 minutes. An empty target box means that target is not checked.</p></div>
+<div class="card"><h2><span class="num">3</span>Overall targets</h2>
+<div class="row">{_box("overall_response", v, "Answered in time (%)")}{_box("overall_resolution", v, "Resolved in time (%)")}</div>
+<p class="note">Used for the summary and the trend chart. An empty box means not checked.</p></div>
+<div class="card"><h2><span class="num">4</span>Public holidays</h2>
+<div class="field" style="margin-top:0"><label>One line for each year <textarea name=holidays rows=4 placeholder="2026: 2026-01-01, 2026-12-25">{e(v["holidays"])}</textarea></label>
+<div class="hint">Dates as year-month-day. Business-hours clocks stop on these days. Every year you report on needs its line, or the report stops: for a year with no holidays, write the year and a colon.</div></div></div>"""
+
+
+def _branding_form(v: dict, old: dict) -> str:
+    e = html.escape
+    templates = TEMPLATE_WORDS
+    if v["template"] not in branding_mod.TEMPLATES:
+        templates = (("", "(choose)"),) + templates
+    logos = ""
+    for key, label in settings_edit.LOGOS:
+        now = ""
+        if key in old:
+            checked = " checked" if v.get(f"remove_{key}") else ""
+            now = (f'<div class="hint">Kept now: {e(str(old[key]))}. Choose nothing to keep it.</div>'
+                   f'<label><input type=checkbox name=remove_{key} value=1{checked}> Remove it</label>')
+        logos += (f'<div class="field"><label>{e(label)} (PNG or JPEG, at most 2 MB) <input type=file name={key} '
+                  f'accept=".png,.jpg,.jpeg"></label>{now}</div>')
+    return f"""<div class="card"><h2><span class="num">1</span>Names</h2><div class="row">
+{_box("display_name", v, "Short name for the client (optional)")}
+{_box("provider_name", v, "Your company, the service provider (optional)")}</div>
+<p class="note">The client's name is used when the short name is empty.</p></div>
+<div class="card"><h2><span class="num">2</span>Colours and layout</h2><div class="row">
+{_box("main_colour", v, "Main colour (optional)", ' placeholder="#1F4E79"')}
+{_box("second_colour", v, "Second colour (optional)", ' placeholder="#C55A11"')}
+<div class="field"><label>Layout <select name=template>{_options(templates, v["template"])}</select></label></div></div>
+<p class="note">Colours are written as # and six characters. Very light colours are refused: they cannot be read on white.</p></div>
+<div class="card"><h2><span class="num">3</span>Logos</h2><div class="row">{logos}</div></div>"""
+
+
+def screen_edit(token: str, store: Path, kind: str, client: str, values: dict, old: dict | None,
+                message: str = "",
+                typed: bool = False) -> bytes:
+    e = html.escape
+    exists = old is not None
+    form = _sla_form(values) if kind == "sla" else _branding_form(values, old or {})
+    if exists:
+        note = ("You are changing what is remembered for this client. Nothing changes until you press the button. "
+                "Saving rewrites the file: of the lines you wrote into it by hand starting with #, only those at its "
+                "top are kept.")
+    elif kind == "sla":
+        note = "Nothing is remembered yet. The numbers filled in are examples: change them to match the contract."
+    else:
+        note = "Nothing is remembered yet. Every box is optional."
+    again = ('<p class="note"><b>What you typed is kept below, but the browser cannot keep files: if you chose a logo, '
+             'choose it again.</b></p>') if typed and kind == "branding" else ""
+    button = "Save and replace the remembered one" if exists else "Save and remember"
+    body = f"""{stop_box(message) if message else ""}{again}<p class="note">{note}</p>
+<form method=post action="/save-settings" enctype="multipart/form-data">
+<input type=hidden name=token value="{e(token)}"><input type=hidden name=kind value="{kind}">
+<input type=hidden name=client value="{e(client)}">
+<input type=hidden name=basis value="{settings_edit.fingerprint(store, kind, client)}">
+{form}
+<div class="go"><button type=submit>{button}</button><a class="btn ghost" href="/?remembered">Cancel</a>
+<span class="small">Kept only on this computer, in {e(str(store.resolve()))}</span></div></form>"""
+    title = f"{KIND_TITLES[kind]} for {client}"
+    return page(f"DeskScribe: {title}", body, heading=title)
+
+
+def _typed_values(kind: str, fields) -> dict:
+    """The settings form as it was sent, to save or to show again."""
+    if kind == "sla":
+        v = {n: _text(fields, n) for n in settings_edit.new_sla_values() if n != "days"}
+        v["days"] = [d.decode("utf-8", "replace") for _, d in fields.get("days", [])]
+        return v
+    v = {n: _text(fields, n) for n in settings_edit.TEXTS + ("template",)}
+    v.update({f"remove_{key}": _text(fields, f"remove_{key}") for key, _ in settings_edit.LOGOS})
+    return v
 
 
 def _remote_model_host(state: dict) -> str | None:
@@ -1053,9 +1187,95 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._plain(500, "Something went wrong inside the tool. The details are in the console window.")
 
-    def _screen1(self, message: str = "", keep: dict | None = None, show_remembered: bool = False) -> None:
+    def _screen1(self, message: str = "", keep: dict | None = None, show_remembered: bool = False,
+                 saved: str = "") -> None:
         self._send(200, screen1(self.server.token, message, keep, self.server.remember, self.server.work,
-                                show_remembered))
+                                show_remembered, saved))
+
+    # -- the settings forms
+    def _saved_words(self, query: dict) -> str:
+        """The line after a save, made only from what is remembered: the address's own words are never shown."""
+        kind, key = (query.get("saved") or [""])[0], (query.get("key") or [""])[0]
+        if kind not in settings_edit.KINDS:
+            return ""
+        try:
+            found = remember_mod.entries(self.server.remember)
+        except OSError:
+            return ""
+        for x in found:
+            if x["kind"] == kind and x["key"] == key:
+                what = _what(kind, x["client"])
+                if "same" in query:
+                    return f"Nothing was different in the {what}, so it was left as it is."
+                return f"Saved: the {what} is remembered. Choose no file for it to use it."
+        return ""
+
+    def _name_stop(self, message: str, name: str = "") -> None:
+        self._send(200, page("DeskScribe", stop_box(message) + _new_settings(self.server.token, name, opened=True)
+                             + '<div class="go"><a class="btn ghost" href="/?remembered">Back</a></div>',
+                             heading="SLA settings and branding"))
+
+    def _edit(self, form: dict) -> None:
+        """Open the form for one client: by the name typed, or by the key of a line in the remembered list."""
+        store: Path = self.server.remember
+        kind, key, name = ((form.get(k) or [""])[0] for k in ("kind", "key", "client"))
+        if kind not in settings_edit.KINDS:
+            return self._plain(404, "Not found.")
+        try:
+            if key:
+                found = [x for x in remember_mod.entries(store) if x["kind"] == kind and x["key"] == key]
+                if not found or remember_mod.client_key(found[0]["client"]) != key:
+                    raise settings_edit.Problem("This remembered file cannot be opened here. Remove it on the first "
+                                                "page, then make a new one.")
+                name = found[0]["client"]
+            client = settings_edit.client_name(name)
+            old, _ = settings_edit.load(store, kind, client)
+            read = settings_edit.sla_values if kind == "sla" else settings_edit.branding_values
+            values = settings_edit.new_sla_values() if old is None and kind == "sla" else read(old or {})
+            message = ""
+            if old is not None:
+                try:
+                    remember_mod.check(kind, remember_mod.path_of(store, kind, client), client)
+                except remember_mod.Broken as e:
+                    message = f"The remembered file cannot be used as it is: {e}"
+            return self._send(200, screen_edit(self.server.token, store, kind, client, values, old, message))
+        except settings_edit.Problem as e:
+            return self._name_stop(str(e), name)
+        except OSError as e:
+            return self._name_stop(f"The remembered file could not be opened: {e}", name)
+
+    def _save_settings(self, fields) -> None:
+        store: Path = self.server.remember
+        kind = _text(fields, "kind")
+        if kind not in settings_edit.KINDS:
+            return self._plain(404, "Not found.")
+        try:
+            client = settings_edit.client_name(_text(fields, "client"))
+        except settings_edit.Problem as e:
+            return self._name_stop(str(e))
+        values = _typed_values(kind, fields)
+        uploads, remove = {}, ()
+        if kind == "branding":
+            for key, _ in settings_edit.LOGOS:
+                chosen = _files(fields, key)
+                if chosen:
+                    uploads[key] = chosen[0][1]
+            remove = tuple(key for key, _ in settings_edit.LOGOS if values[f"remove_{key}"])
+        try:
+            with _lock:
+                if settings_edit.fingerprint(store, kind, client) != _text(fields, "basis"):
+                    raise settings_edit.Problem(
+                        "What is remembered changed after this form was opened, so nothing was saved. Press the button "
+                        "again only if what is shown here should replace it.")
+                changed = settings_edit.save(store, kind, client, values, uploads, remove)
+        except (settings_edit.Problem, OSError) as e:
+            try:
+                old, _ = settings_edit.load(store, kind, client)
+                return self._send(200, screen_edit(self.server.token, store, kind, client, values, old, str(e), typed=True))
+            except (settings_edit.Problem, OSError) as e2:
+                return self._name_stop(str(e2), client)
+        same = "" if changed else "&same"
+        return self._redirect(f"/?remembered&saved={kind}&key={remember_mod.client_key(client)}{same}")
 
     # -- GET
     def do_GET(self):
@@ -1065,7 +1285,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         work: Path = self.server.work
         if path == "/":
-            return self._screen1(show_remembered=urlsplit(self.path).query == "remembered")
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            return self._screen1(show_remembered="remembered" in query, saved=self._saved_words(query))
         parts = path.split("/", 3)  # "", kind, run id, rest
         kind = parts[1] if len(parts) > 1 else ""
         run = run_folder(work, parts[2]) if len(parts) > 2 else None
@@ -1110,7 +1331,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._plain(411, "The request has no length.")
         if length < 0:
             return self._plain(400, "The request has a wrong length.")
-        limit = MAX_UPLOAD if path == "/check" else MAX_FORM
+        limit = {"/check": MAX_UPLOAD, "/save-settings": MAX_SETTINGS}.get(path, MAX_FORM)
         if length > limit:
             what = f"{limit // (1024 * 1024)} MB" if limit >= 1024 * 1024 else f"{limit} bytes"
             return self._plain(413, f"The files are too big: {length / 1024 / 1024:.1f} MB in all, and the limit "
@@ -1165,6 +1386,19 @@ class Handler(BaseHTTPRequestHandler):
             if message or state["stage"] == "match":
                 return self._send(200, screen_match(self.server.token, run, state, message, given))
             return self._redirect(f"/run/{run.name}")
+        if path == "/edit":
+            form = parse_qs(body.decode("utf-8", "replace"))
+            if not self._token_ok((form.get("token") or [""])[0]):
+                return
+            return self._edit(form)
+        if path == "/save-settings":
+            try:
+                fields = parse_multipart(self.headers.get("Content-Type", ""), body)
+            except Stop as e:
+                return self._plain(400, str(e))
+            if not self._token_ok(_text(fields, "token")):
+                return
+            return self._save_settings(fields)
         if path == "/forget":
             form = parse_qs(body.decode("utf-8", "replace"))
             if not self._token_ok((form.get("token") or [""])[0]):

@@ -54,6 +54,9 @@ Or use the page in your browser:
 python -m servicebrief.page
 ```
 
+Each client needs SLA settings, and can have branding. Make and edit them on the page ("SLA settings and branding
+for a client", at the bottom of the first screen), or write the `.toml` files yourself.
+
 (The Python package is called `servicebrief`, the project's first name.)
 
 PDF copies need [LibreOffice](https://www.libreoffice.org/).
@@ -113,7 +116,6 @@ None of these are built or promised.
 
 **Easier to use**
 
-- Create and edit SLA and branding settings in the page instead of in `.toml` files.
 - A ready-made Windows download, built automatically with GitHub Actions.
 
 **Inputs and accuracy**
