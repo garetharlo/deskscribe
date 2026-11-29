@@ -1,0 +1,27 @@
+{
+  "tool": "Jira Service Management (German interface)",
+  "delimiter": ",",
+  "date_format": "%d.%m.%y %H:%M",
+  "client": {"column": "Benutzerdefiniertes Feld (Organisationen)"},
+  "columns": {"ticket_id": "Vorgangsschlüssel", "category": "Komponenten",
+              "subcategory": "Benutzerdefiniertes Feld (Anfragetyp)", "short_description": "Zusammenfassung"},
+  "values": {
+    "type": {"column": "Vorgangstyp",
+             "map": {"Vorfall": "incident", "Serviceanfrage": "request", "Änderung": "change", "Problem": "problem"}},
+    "priority": {"column": "Priorität", "map": {"Höchste": "P1", "Hoch": "P2", "Mittel": "P3", "Niedrig": "P4"}},
+    "status": {"column": "Status",
+               "map": {"Offen": "open", "In Arbeit": "in_progress", "Ausstehend": "on_hold", "Gelöst": "resolved",
+                       "Geschlossen": "closed", "Abgebrochen": "cancelled", "Storniert": "cancelled"}}
+  },
+  "dates": {"opened_at": "Erstellt", "resolved_at": "Gelöst"},
+  "flags": {
+    "sla_resolution_met": {"column": "Benutzerdefiniertes Feld (Zeit bis zur Lösung)",
+                           "map": {"Erfüllt": "true", "Verletzt": "false"}},
+    "sla_response_met": {"column": "Benutzerdefiniertes Feld (Zeit bis zur ersten Antwort)",
+                         "map": {"Erfüllt": "true", "Verletzt": "false"}}
+  },
+  "tags": {"column": "Stichwörter", "separator": " ", "true_flags": {"fcr": "first_contact_resolution"},
+           "absent_is_false": true},
+  "person_columns": ["Bearbeiter", "Autor"],
+  "not_in_export": ["reassignment_count", "reopen_count", "first_response_at", "channel", "assignment_group"]
+}

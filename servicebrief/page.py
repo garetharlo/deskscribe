@@ -1,0 +1,990 @@
+"""Step 15: a small local web page for the monthly run (standard library only).
+
+    python -m servicebrief.page [--port N] [--no-browser] [--work DIR]
+
+The service manager drops in the ticket export, picks the tool, month and clients, presses "Make reports" and
+downloads the results. Under the hood it calls `batch.run(...)` and nothing else: no figure, report or leak-check
+logic lives here.
+
+Local only: it listens on 127.0.0.1, refuses a Host header that is not this address (DNS rebinding), and every POST
+must carry the token made when the server started. Nothing is ever deleted: each run gets its own new folder
+`<work>/<YYYYMMDD-HHMMSS>[-n]/` with `inputs/`, `reports/` and a small `state.json`.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import html
+import json
+import re
+import secrets
+import sys
+import threading
+import traceback
+import webbrowser
+import zipfile
+from datetime import datetime
+from email import policy
+from email.parser import BytesParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+from servicebrief import batch, commentary as commentary_mod, figures, leakcheck
+from servicebrief import pdf as pdf_mod
+from servicebrief.readers import mapped, matching
+from servicebrief.readers.mapped import ReaderStop
+
+DEFAULT_PORT = 8531
+DEFAULT_WORK = Path("out") / "page_runs"
+MAX_UPLOAD = 300 * 1024 * 1024  # bytes for the whole upload; tests lower it
+MAX_FORM = 1024 * 1024  # the clients form has no files
+MAX_ROUNDS = 6  # question rounds: columns, dates, time zones and values; a few at most
+
+TOOLS = (("servicenow", "ServiceNow"), ("jira", "Jira Service Management"), ("topdesk", "TOPdesk"),
+         ("freshservice", "Freshservice"), ("zendesk", "Zendesk"),
+         ("common", "Already in DeskScribe's common format"))
+COMMENTARY = (("rules", "Written by fixed rules (no AI)"), ("none", "Leave empty"),
+              ("local", "Laptop's local model"), ("cloud", "Claude (cloud)"))
+IMAGES = (".png", ".jpg", ".jpeg")
+TYPES = {".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+         ".pdf": "application/pdf",
+         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+         ".zip": "application/zip"}
+RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{d}{i}" for d in ("COM", "LPT") for i in range(1, 10)}
+RUN_ID = re.compile(r"\d{8}-\d{6}(?:-\d+)?")
+STOP_ERRORS = (ReaderStop, ValueError, OSError, figures.InvalidTickets, leakcheck.LeakFound, pdf_mod.PdfError)
+CLOUD_NOTE = commentary_mod.CLOUD_PRIVACY.replace("With --commentary cloud,", "With Claude (cloud),")
+_lock = threading.Lock()  # one run is made at a time
+
+
+class Stop(Exception):
+    """A plain-words reason the page stops; shown as 'Stopped: ...'."""
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Files and folders
+
+def clean_name(name: str) -> str:
+    """Only the base name, nothing outside [A-Za-z0-9._ -], never starting with a dot."""
+    base = re.split(r"[\\/]", name or "")[-1]
+    base = re.sub(r"[^A-Za-z0-9._ -]", "_", base).strip(". ")[:100].strip(". ")
+    if base.split(".")[0].strip().upper() in RESERVED:
+        base = "_" + base  # "NUL.csv" would be written to the Windows null device and lost
+    return base or "file"
+
+
+def save_upload(folder: Path, name: str, data: bytes) -> Path:
+    """Write the file under a cleaned name; a second file of the same name gets -2, -3, ... (never overwrites)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    base = clean_name(name)
+    stem, dot, ext = base.rpartition(".")
+    if not dot:
+        stem, ext = base, ""
+    n = 1
+    while True:
+        cand = folder / (base if n == 1 else f"{stem}-{n}{'.' + ext if ext else ''}")
+        try:
+            with open(cand, "xb") as f:
+                f.write(data)
+            return cand
+        except FileExistsError:
+            n += 1
+
+
+def new_run(work: Path) -> Path:
+    work.mkdir(parents=True, exist_ok=True)
+    base = datetime.now().strftime("%Y%m%d-%H%M%S")
+    n = 1
+    while True:
+        run = work / (base if n == 1 else f"{base}-{n}")
+        try:
+            run.mkdir()
+            break
+        except FileExistsError:
+            n += 1
+    (run / "inputs").mkdir()
+    (run / "reports").mkdir()
+    return run
+
+
+def run_folder(work: Path, run_id: str) -> Path | None:
+    if not RUN_ID.fullmatch(run_id or ""):
+        return None
+    run = work / run_id
+    return run if (run / "state.json").is_file() else None
+
+
+def read_state(run: Path) -> dict:
+    return json.loads((run / "state.json").read_text(encoding="utf-8"))
+
+
+def write_state(run: Path, state: dict) -> None:
+    (run / "state.json").write_text(json.dumps(state, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def parse_multipart(content_type: str, body: bytes) -> dict[str, list[tuple[str | None, bytes]]]:
+    """{field: [(file name or None, bytes), ...]} with the standard library's email parser."""
+    raw = b"Content-Type: " + content_type.encode("latin-1", "replace") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body
+    msg = BytesParser(policy=policy.HTTP).parsebytes(raw)
+    if not msg.is_multipart():
+        raise Stop("The form could not be read. Reload the page and try again.")
+    fields: dict[str, list[tuple[str | None, bytes]]] = {}
+    for part in msg.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            continue
+        data = part.get_payload(decode=True) or b""
+        fields.setdefault(str(name), []).append((part.get_filename(), data))
+    return fields
+
+
+def _text(fields, name: str, default: str = "") -> str:
+    vals = fields.get(name)
+    return vals[0][1].decode("utf-8", "replace").strip() if vals else default
+
+
+def _files(fields, name: str) -> list[tuple[str, bytes]]:
+    return [(fn, data) for fn, data in fields.get(name, []) if fn]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Screen 1 -> 2: read and check the files
+
+def check_files(work: Path, fields) -> str:
+    """Save the uploads, read the export, write state.json; returns the run id. Raises Stop / reader errors."""
+    tool = _text(fields, "tool")
+    if tool not in dict(TOOLS):
+        raise Stop("Pick the ticket tool.")
+    export_lang = _text(fields, "export_lang", "en")
+    if export_lang not in ("en", "de"):
+        raise Stop("Pick the interface language of the export: English or German.")
+    month = _text(fields, "month")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise Stop("Pick the month (year and month, like 2026-10).")
+    language = _text(fields, "language", "en")
+    if language not in commentary_mod.LANGUAGES:
+        raise Stop("Pick the report language: English or German.")
+    com = _text(fields, "commentary", "rules")
+    if com not in commentary_mod.MODES:
+        raise Stop("Pick how the commentary is written.")
+    pdf = _text(fields, "pdf") == "1"
+    ask_again = _text(fields, "ask_again") == "1"
+    allow = [w.strip() for w in _text(fields, "allow").splitlines() if w.strip()]
+    export = _files(fields, "export")
+    if not export:
+        raise Stop("Choose the ticket export file.")
+    if len(export) > 1:
+        raise Stop("Choose one ticket export file (not several).")
+    for fn, _ in _files(fields, "sla"):
+        if not fn.lower().endswith(".toml"):
+            raise Stop(f"SLA settings file {clean_name(fn)!r} must be a .toml file.")
+    for fn, _ in _files(fields, "notes"):
+        if not fn.lower().endswith(".txt"):
+            raise Stop(f"Notes file {clean_name(fn)!r} must be a .txt file.")
+    for fn, _ in _files(fields, "branding"):
+        if not fn.lower().endswith((".toml",) + IMAGES):
+            raise Stop(f"Branding file {clean_name(fn)!r} must be a .toml file or a logo picture "
+                       f"({', '.join(IMAGES)}).")
+    if len(_files(fields, "hours")) > 1:
+        raise Stop("Choose one hours file (not several).")
+    if pdf:
+        pdf_mod.find_soffice()  # PDF copies need LibreOffice: say so now, not after the wait
+
+    run = new_run(work)
+    inputs = run / "inputs"
+    state: dict = {"stage": "new", "tool": tool, "export_lang": export_lang, "month": month,
+                   "language": language, "commentary": com, "pdf": pdf, "allow": allow, "dirs": {}, "log": []}
+    write_state(run, state)
+    export_path = save_upload(inputs, export[0][0], export[0][1])
+    uploaded_names = None
+    names_up = _files(fields, "names_file")
+    if len(names_up) > 1:
+        raise Stop("Choose one staff names list (not several).")
+    if names_up:
+        p = save_upload(inputs, names_up[0][0], names_up[0][1])
+        uploaded_names = leakcheck.read_names(p)
+    for field, folder in (("sla", "sla"), ("notes", "notes"), ("branding", "branding")):
+        for fn, data in _files(fields, field):
+            save_upload(inputs / folder, fn, data)
+            state["dirs"][field] = str(inputs / folder)
+            if field == "branding" and fn.lower().endswith(IMAGES):
+                # a logo is found relative to the branding file: "logo.png" or "logos/logo.png" both work
+                save_upload(inputs / folder / "logos", fn, data)
+    hours = _files(fields, "hours")
+    if hours:
+        state["hours"] = str(save_upload(inputs / "hours", hours[0][0], hours[0][1]))
+
+    state["export"] = str(export_path)
+    if uploaded_names is not None:
+        state["names_upload"] = str(p)
+    if tool == "common":
+        write_state(run, state)
+        _finish_check(run)
+        return run.name
+    map_name = _map_name(tool, export_lang)
+    mpath = _matches_path(work, map_name)
+    if mpath.exists() and not ask_again:
+        matches = matching.load_matches(mpath, map_name)  # CannotMatch (a ReaderStop) stops on screen 1
+    else:
+        matches = matching.new_matches(map_name)
+    state.update(map_name=map_name, matches_path=str(mpath), ask_again=ask_again, matches=matches, rounds=0)
+    write_state(run, state)
+    hint = _wrong_choice_words(export_path, tool, export_lang)
+    if hint:
+        raise Stop(hint)
+    try:
+        qs = matching.questions(export_path, mapped.load_map(map_name), matches)
+    except matching.NotThisTool as e:
+        raise Stop(_reader_stop_words(export_path, tool, export_lang, str(e))) from e
+    if qs:
+        state.update(stage="match", questions=[q.to_dict() for q in qs], rounds=1)
+        write_state(run, state)
+        return run.name
+    _finish_check(run)
+    return run.name
+
+
+def _map_name(tool: str, lang: str) -> str:
+    return tool + ("_de" if lang == "de" else "")
+
+
+def _matches_path(work: Path, map_name: str) -> Path:
+    return work / "column_matches" / f"{map_name}.json"
+
+
+def _finish_check(run: Path) -> None:
+    """Part 2: read the export with the saved matches, build the names list and the clients, stage "checked"."""
+    state = read_state(run)
+    inputs = run / "inputs"
+    tool, export_lang = state["tool"], state["export_lang"]
+    export_path = Path(state["export"])
+    reader_names: set[str] = set()
+    reader_notes: list[str] = []
+    if tool == "common":
+        common = export_path
+    else:
+        map_name = state["map_name"]
+        matches = state["matches"]
+        try:
+            rows, rejects, reader_names, reader_notes = mapped.read(
+                export_path, map_name,
+                mapping=matching.effective(mapped.load_map(map_name), matches))  # never allow_rejects
+        except ReaderStop as e:
+            raise Stop(_reader_stop_words(export_path, tool, export_lang, str(e))) from e
+        common = inputs / "tickets_common.csv"
+        mapped.write(rows, common, reader_notes)
+        state["matches_used"] = matching.describe(matches)
+    uploaded_names = leakcheck.read_names(Path(state["names_upload"])) if state.get("names_upload") else None
+    _, raw_rows = figures.load(common)
+    names = sorted({n.lstrip("# ").strip() for n in (uploaded_names or set()) | set(reader_names)} - {""})
+    if not names:
+        raise Stop("The leak check needs names: upload a staff names list, or use an export that carries the "
+                   "people's names. Without names it cannot check anything, so nothing was made.")
+    names_file = inputs / "names_for_leak_check.txt"
+    names_file.write_text("# names for the leak check (the list you gave plus the names found in the export)\n"
+                          + "\n".join(names) + "\n", encoding="utf-8")
+
+    month = state["month"]
+    activity = batch._month_activity(raw_rows, month)
+    sla_found, _ = batch._sla_files(Path(state["dirs"]["sla"]) if "sla" in state["dirs"] else None)
+    clients = [{"name": c, "count": n, "kind": "export"} for c, n in sorted(activity.items()) if n]
+    clients += [{"name": c, "count": 0, "kind": "sla_only"} for c in sorted(sla_found) if c not in activity]
+    idle = [c for c, n in sorted(activity.items()) if not n]
+    state.update(stage="checked", sla_clients=sorted(sla_found), common=str(common), names_file=str(names_file),
+                 rows_read=len(raw_rows), notes=reader_notes, clients=clients, idle=idle, names_count=len(names))
+    state.pop("questions", None)
+    write_state(run, state)
+
+
+def _wrong_choice_words(path: Path, tool: str, lang: str) -> str:
+    """When the columns fit another tool or column language and not the chosen one: today's hint, else ''."""
+    try:
+        mapped.read(path, _map_name(tool, lang))
+        return ""
+    except ReaderStop as e:
+        detail = str(e)
+    except Exception:  # noqa: BLE001 - only a hint
+        return ""
+    if "missing column" not in detail:
+        return ""
+    if any((t, ln) != (tool, lang) and _columns_fit(path, t, ln)
+           for t, _ in TOOLS if t != "common" for ln, _ in COLUMN_LANGS):
+        return _reader_stop_words(path, tool, lang, detail)
+    return ""
+
+
+def apply_answers(run: Path, form: dict) -> tuple[str, list[dict]]:
+    """Call with _lock held, stage "match". Returns ("", []) when all is done and part 2 has run, or
+    (message, answers_given) to show the same screen again; the next round replaces the questions in state.json."""
+    state = read_state(run)
+    qs = [matching.Question.from_dict(d) for d in state["questions"]]
+    given = [{"code": (form.get(f"q{i}") or [""])[0], "text": (form.get(f"t{i}") or [""])[0].strip()}
+             for i in range(len(qs))]
+    missing = [q.title for q, g in zip(qs, given) if not g["code"]]
+    if missing:
+        return "Please answer every question. Not answered yet: " + " | ".join(missing), given
+    matches = copy.deepcopy(state["matches"])
+    try:
+        for q, g in zip(qs, given):
+            matching.answer(matches, q, g["code"], g["text"])
+    except matching.CannotMatch as e:
+        return str(e), given
+    state["matches"] = matches
+    export_path, base = Path(state["export"]), mapped.load_map(state["map_name"])
+    try:
+        if state["rounds"] >= MAX_ROUNDS:
+            raise Stop("The questions keep coming back. Check that the file is the ticket export.")
+        nxt = matching.questions(export_path, base, matches)
+    except Exception:
+        state["stage"] = "stopped"
+        write_state(run, state)
+        raise
+    if nxt:
+        state.update(questions=[q.to_dict() for q in nxt], rounds=state["rounds"] + 1)
+        write_state(run, state)
+        return "", []
+    write_state(run, state)
+    try:
+        matching.save_matches(state["matches_path"], matches)
+        _finish_check(run)
+    except Exception:
+        state = read_state(run)
+        state["stage"] = "stopped"
+        write_state(run, state)
+        raise
+    return "", []
+
+
+COLUMN_LANGS = (("en", "English"), ("de", "German"))
+
+# "What to do" in the page's own words; problems not listed keep the batch's advice (no command line in it)
+PAGE_ADVICE = {
+    "missing SLA settings": "Start again and add this client's SLA settings file (.toml) under \"SLA settings "
+                            "files\", next to the other clients' files.",
+    "SLA settings problem": "Fix the client's SLA settings file as the details say, then start again with it.",
+    "leak hit": "Remove the name or contact detail shown (masked) from the file the details name, then start again. "
+                "If it is a company or team word, not a person, start again and add it under \"Words that are not "
+                "people\".",
+    "notes problem": "Fix the client's notes file as the details say, then start again with it.",
+    "branding problem": "Fix the client's branding file as the details say (or leave it out to use the default "
+                        "look), then start again.",
+    "client name problem": "Two clients give the same file name, or the name has no letters or digits: rename the "
+                           "client in the export, or make the two clients in separate runs (untick one).",
+    "PDF problem": "The Word copies were fine but the PDF failed a check; see the details. Nothing was kept for "
+                   "this client: start again, or without PDF copies.",
+}
+PAGE_DETAILS = {"no SLA folder given (--sla-dir)": "no SLA settings files were chosen",
+                "no SLA settings file in the SLA folder names this client":
+                    "none of the SLA settings files chosen is for this client"}
+
+
+def _columns_fit(path: Path, tool: str, lang: str) -> bool:
+    """True when the export has every column this map needs (it may still stop later for another reason)."""
+    try:
+        mapped.read(path, tool + ("_de" if lang == "de" else ""))
+    except ReaderStop as e:
+        return "missing column" not in str(e)
+    except Exception:  # noqa: BLE001 - only a hint; a file that breaks the reader in another way does not fit
+        return False
+    return True
+
+
+def _reader_stop_words(path: Path, tool: str, lang: str, detail: str) -> str:
+    """The reader's reason in plain words first. When the columns are wrong, say which choice would fit, if one
+    does: a hint for the person to act on, never a silent switch."""
+    tools, langs = dict(TOOLS), dict(COLUMN_LANGS)
+    chosen = f"{tools[tool]} with {langs[lang]} column names"
+    head = f"The file could not be read as a {chosen}."
+    if "do not fit the common format" in detail:  # the columns are fine; some tickets break a basic rule
+        head = ("The columns were read, but some tickets break a basic rule (for example closed with no resolved "
+                "time). Nothing is guessed and no ticket is left out quietly: correct these tickets in the ticket "
+                "tool and export again. They are listed below.")
+    if "missing column" in detail:
+        fits = [(t, ln) for t, _ in TOOLS if t != "common" for ln, _ in COLUMN_LANGS
+                if (t, ln) != (tool, lang) and _columns_fit(path, t, ln)]
+        if fits:
+            t, ln = fits[0]
+            head += (f" Its columns fit {tools[t]} with {langs[ln]} column names: choose \"{tools[t]}\" and "
+                     f"\"{langs[ln]}\" above and check the files again.")
+        else:
+            head += " Its columns do not fit any of the five tools. Check that it is the ticket export."
+    return f"{head}\n\nDetails: {detail}"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Screen 2 -> 3: make the reports
+
+def make_reports(run: Path, picked: list[int]) -> None:
+    """Call with _lock held. Checks the stage again, so a second submit never runs the reports twice."""
+    state = read_state(run)
+    if state["stage"] != "checked":
+        raise Stop("Reports for this run were already made. Start again for a new run.")
+    clients = state["clients"]
+    chosen = [clients[i]["name"] for i in picked if 0 <= i < len(clients)]
+    if not chosen:
+        raise Stop("Tick at least one client.")
+    lines: list[str] = []
+    reports = run / "reports"
+    d = state["dirs"]
+    rows, sheet = batch.run(state["common"], state["month"], state["names_file"], reports,
+                            hours=state.get("hours"), sla_dir=d.get("sla"), notes_dir=d.get("notes"),
+                            branding_dir=d.get("branding"), pdf=state["pdf"], clients=chosen,
+                            allow=state.get("allow", []),
+                            commentary=state["commentary"], language=state["language"], log=lines.append)
+    zip_path = run / f"everything_{state['month']}.zip"
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(reports.iterdir()):
+            if p.is_file() and p.suffix.lower() in (".docx", ".pdf", ".xlsx"):
+                z.write(p, p.name)
+    state.update(stage="done", log=lines, sheet=sheet.name, zip=zip_path.name,
+                 rows=[{"client": r.client, "status": r.status, "problem": r.problem, "advice": r.advice,
+                        "details": r.details, "client_copy": r.client_copy, "internal_copy": r.internal_copy,
+                        "warnings": r.warnings} for r in rows])
+    write_state(run, state)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Pages
+
+# Look C: ink and violet, colours that belong to none of the five ticket tools.
+CSS = """*{box-sizing:border-box}body{margin:0;background:#f4f3f8;color:#221f2e;font:15px/1.5 'Segoe UI',Arial,sans-serif}
+a{color:#5a3db5}.bar{background:#2b2346;color:#fff;padding:14px 0}
+.wrap{max-width:880px;margin:0 auto;padding:0 24px}.bar .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mark{font:700 24px/1 'Segoe UI Semibold','Segoe UI',Arial,sans-serif;letter-spacing:-.3px}.mark span{color:#b9a6ff}
+.tag{font-size:13px;opacity:.8}.lock{font-size:12.5px;padding:4px 10px;border-radius:99px;border:1px solid currentColor;opacity:.85;white-space:nowrap}
+.steps{display:flex;gap:8px;margin:26px 0 8px;padding:0;list-style:none}
+.steps li{flex:1;padding:9px 12px;border-radius:8px;background:#fff;border:1px solid #e0dde9;color:#605b70;font-size:13.5px}
+.steps li b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#e0dde9;color:#221f2e;margin-right:6px;font-size:12px}
+.steps li.on{border-color:#6a4bc4;color:#221f2e;font-weight:600}.steps li.on b{background:#6a4bc4;color:#fff}
+.steps li.done b{background:#2b2346;color:#fff}
+h1{font:600 26px/1.25 'Segoe UI Semibold','Segoe UI',Arial,sans-serif;margin:18px 0 4px;color:#2b2346}
+h2{font:600 17px/1.3 'Segoe UI Semibold','Segoe UI',Arial,sans-serif;color:#2b2346}
+.lead{color:#605b70;margin:0 0 18px}
+.card,fieldset{background:#fff;border:1px solid #e0dde9;border-radius:10px;padding:20px 22px;margin:14px 0}
+.card h2{margin:0 0 12px;display:flex;align-items:center;gap:10px}
+legend{float:left;width:100%;padding:0;margin:0 0 10px;font:600 16px/1.3 'Segoe UI Semibold','Segoe UI',Arial,sans-serif;color:#2b2346}
+legend+*{clear:both}
+.num{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#6a4bc4;color:#fff;font:700 13px 'Segoe UI',Arial,sans-serif}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}.field{margin-top:14px}.row .field{margin-top:0}
+.field>label,.lab{display:block;font-weight:600;font-size:13.5px;margin-bottom:5px}
+.field>label select,.field>label input,.field>label textarea{margin-top:5px;font-weight:400}
+label{display:block;margin:.35rem 0}.hint,.note{font-size:12.5px;color:#605b70;margin-top:4px}
+select,input[type=month],input[type=text],textarea{border:1px solid #e0dde9;background:#fff;border-radius:7px;padding:8px 10px;font:14px 'Segoe UI',Arial,sans-serif;color:#221f2e;width:100%}
+input[type=file]{font:13.5px 'Segoe UI',Arial,sans-serif;width:100%;border:1px solid #e0dde9;border-radius:7px;padding:6px;background:#fff}
+input[type=file]::file-selector-button{border:1px solid #e0dde9;background:#efebfa;color:#2b2346;border-radius:6px;padding:5px 12px;margin-right:10px;font-weight:600;cursor:pointer}
+.drop{display:block;border:2px dashed #cfc6ee;border-radius:10px;padding:18px;text-align:center;color:#605b70;background:#efebfa;margin:0}
+.drop b{color:#6a4bc4}.drop input[type=file]{max-width:420px;margin:10px auto 0;display:block}
+.choices{display:flex;gap:10px;flex-wrap:wrap}
+.choices label{position:relative;margin:0;border:1px solid #e0dde9;border-radius:8px;padding:8px 12px;font-size:13.5px;background:#fff;cursor:pointer}
+.choices label:has(input:checked){border-color:#6a4bc4;background:#efebfa;font-weight:600}
+.choices input{accent-color:#6a4bc4;margin:0 6px 0 0}.choices input[type=radio]{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.choices label:has(input[type=radio]:focus-visible),a:focus-visible,button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #6a4bc4;outline-offset:2px}
+@media (forced-colors:active){.choices label:has(input:checked){border:2px solid Highlight;outline:1px solid Highlight}}
+details.more{border:1px solid #e0dde9;border-radius:10px;background:#fff;padding:14px 22px;margin:14px 0;color:#605b70}
+details.more summary{cursor:pointer}details.more summary b{color:#221f2e}details.more[open] summary{margin-bottom:6px}
+details.more .field{color:#221f2e}
+.go{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:22px 0 40px}
+button,.btn{display:inline-block;background:#6a4bc4;color:#fff;border:0;border-radius:9px;padding:12px 26px;font:600 15px 'Segoe UI',Arial,sans-serif;text-decoration:none;cursor:pointer}
+button:disabled{opacity:.7;cursor:wait}.btn.ghost{background:#fff;color:#2b2346;border:1px solid #e0dde9}
+.small{font-size:13px;color:#605b70}.cnote{display:none}.card:has(input[value=cloud]:checked) .cnote{display:block}
+.stop{background:#fbe1de;border:1px solid #e3a49c;color:#5e1a12;padding:.8rem 1rem;border-radius:10px;white-space:pre-wrap;margin:14px 0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:6px 0 4px}
+.tile{background:#fff;border:1px solid #e0dde9;border-radius:10px;padding:16px 18px;border-left:6px solid}
+.tile .n{font:700 30px/1 'Segoe UI Semibold','Segoe UI',Arial,sans-serif}.tile .w{color:#605b70;font-size:13.5px;margin-top:4px}
+.t-ok{border-left-color:#2e8b57}.t-look{border-left-color:#d49b00}.t-bad{border-left-color:#c0392b}
+table{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid #e0dde9;border-radius:10px;overflow:hidden}
+th{text-align:left;font-size:12.5px;text-transform:uppercase;letter-spacing:.4px;color:#605b70;background:#f4f3f8;padding:10px 14px}
+td{padding:12px 14px;border-top:1px solid #e0dde9;vertical-align:top;font-size:14px}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.ready{background:#e1f3e8;color:#1f6b40}.warn{background:#fbf0cf;color:#7a5800}.problem{background:#fbe1de;color:#9b2a1f}
+.skipped{background:#ececec;color:#555}span.warn{display:inline;padding:2px 8px;border-radius:6px;font-size:13px}
+.files a{display:inline-block;margin:0 6px 4px 0;padding:3px 9px;border:1px solid #e0dde9;border-radius:6px;color:#2b2346;text-decoration:none;font-size:12.5px;background:#fff;white-space:nowrap}
+.dl{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}.clients label{padding:8px 0;border-top:1px solid #f0eef5;margin:0}
+.clients legend+label{border-top:0}.clients input{accent-color:#6a4bc4;margin-right:8px}
+/* control edges at 3:1 or more (AGY review); card edges stay soft */
+select,input[type=month],input[type=text],textarea,input[type=file],input[type=file]::file-selector-button,.choices label,.btn.ghost,.files a{border-color:#857f99}
+.twrap{overflow-x:auto}td{overflow-wrap:break-word}.small,.note,.hint{overflow-wrap:anywhere}
+@media (max-width:640px){.row,.tiles{grid-template-columns:1fr}}"""
+
+STEPS = ("Your files", "Clients", "Reports ready")
+
+
+def page(title: str, body: str, step: int | None = None, heading: str = "", lead: str = "") -> bytes:
+    """One screen: the DeskScribe bar, the step bar (when step is given), a heading, a lead line and the body.
+    `lead` is HTML the caller has already escaped."""
+    e = html.escape
+    steps = ""
+    if step is not None:
+        steps = '<ol class="steps">' + "".join(
+            f'<li class="{"on" if i == step else "done" if i < step else ""}"><b>{"&#10003;" if i < step else i + 1}'
+            f'</b>{n}</li>' for i, n in enumerate(STEPS)) + "</ol>"
+    lead_html = f'<p class="lead">{lead}</p>' if lead else ""
+    return (f"<!doctype html><html lang=en><head><meta charset=utf-8><title>{e(title)}</title>"
+            f"<style>{CSS}</style></head><body>"
+            '<div class="bar"><div class="wrap"><div><div class="mark">Desk<span>Scribe</span></div>'
+            '<div class="tag">Monthly service reports, made on this computer</div></div>'
+            '<div class="lock">&#128274; Stays on this computer</div></div></div>'
+            f'<div class="wrap">{steps}<h1>{e(heading or title)}</h1>{lead_html}'
+            f"{body}</div></body></html>").encode("utf-8")
+
+
+def stop_box(message: str) -> str:
+    return f'<div class="stop"><b>Stopped:</b> {html.escape(message)}</div>'
+
+
+def _options(pairs, chosen: str) -> str:
+    return "".join(f'<option value="{html.escape(v)}"{" selected" if v == chosen else ""}>{html.escape(n)}</option>'
+                   for v, n in pairs)
+
+
+def kept_choices(fields) -> dict:
+    """The screen-1 choices to show again after a stop (files cannot be kept: browsers never refill them)."""
+    k = {"tool": _text(fields, "tool"), "export_lang": _text(fields, "export_lang", "en"),
+         "month": _text(fields, "month"), "language": _text(fields, "language", "en"),
+         "commentary": _text(fields, "commentary", "rules"), "pdf": _text(fields, "pdf") == "1",
+         "allow": _text(fields, "allow"), "ask_again": _text(fields, "ask_again") == "1"}
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", k["month"]):
+        k["month"] = ""
+    return k
+
+
+def keep_from_state(state: dict) -> dict:
+    return {"tool": state["tool"], "export_lang": state["export_lang"], "month": state["month"],
+            "language": state["language"], "commentary": state["commentary"], "pdf": state["pdf"],
+            "allow": "\n".join(state.get("allow", [])), "ask_again": state.get("ask_again", False)}
+
+
+COMMENTARY_SHORT = {"rules": "Fixed rules (no AI)", "none": "Leave empty", "cloud": "Claude (cloud)",
+                    "local": "Model on this laptop"}
+
+
+def screen1(token: str, message: str = "", keep: dict | None = None) -> bytes:
+    e = html.escape
+    k = keep or {}
+    tools = _options(TOOLS, k.get("tool", ""))
+    com_now = k.get("commentary") or "rules"
+    coms = "".join(f'<label title="{e(n)}"><input type=radio name=commentary value="{v}"'
+                   f'{" checked" if v == com_now else ""}>{e(COMMENTARY_SHORT.get(v, n))}</label>'
+                   for v, n in COMMENTARY)
+    lang_now = k.get("language", "en")
+    langs = "".join(f'<label><input type=radio name=language value="{v}"{" checked" if v == lang_now else ""}>'
+                    f'{e(n)}</label>' for v, n in COLUMN_LANGS)
+    month = k.get("month") or datetime.now().strftime("%Y-%m")
+    again = ('<p class="note"><b>Your choices are kept below, but the browser cannot keep files: please choose the '
+             'files again.</b></p>') if message else ""
+    more_open = " open" if (k.get("allow") or k.get("ask_again")) else ""
+    body = f"""{stop_box(message) if message else ""}{again}
+<form method=post action="/check" enctype="multipart/form-data" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Checking...';">
+<input type=hidden name=token value="{e(token)}">
+<div class="card"><h2><span class="num">1</span>The ticket export</h2>
+<label class="drop"><b>Choose the export file</b> (required)<br><span class="small">The CSV export from your ticket tool. You can also drag it onto the box below.</span>
+<input type=file name=export required></label>
+<div class="row" style="margin-top:16px">
+<div class="field"><label>Ticket tool <select name=tool>{tools}</select></label></div>
+<div class="field"><label>Month <input type=month name=month value="{month}" required></label></div>
+<div class="field"><label>Column names in the export <select name=export_lang>{_options(COLUMN_LANGS, k.get("export_lang", "en"))}</select></label>
+<div class="hint">Look at the first line: "Priority" is English, "Priorität" is German. This is not the report language.</div></div></div></div>
+<div class="card"><h2><span class="num">2</span>Settings for each client</h2>
+<div class="row">
+<div class="field"><label>SLA settings files (.toml) <input type=file name=sla multiple accept=".toml"></label>
+<div class="hint">One per client. A client without one is not built. Several files are fine.</div></div>
+<div class="field"><label>Service manager's notes (.txt, optional) <input type=file name=notes multiple accept=".txt"></label>
+<div class="hint">Major incidents, actions and risks for the month.</div></div></div></div>
+<div class="card"><h2><span class="num">3</span>The reports</h2>
+<div class="field" style="margin-top:0" role="radiogroup" aria-labelledby="lab-lang"><span class="lab" id="lab-lang">Report language</span><div class="choices">{langs}</div></div>
+<div class="field" role="radiogroup" aria-labelledby="lab-com"><span class="lab" id="lab-com">Who writes the commentary</span><div class="choices">{coms}</div>
+<div class="hint cnote">{e(CLOUD_NOTE)}</div></div>
+<div class="field"><div class="choices"><label><input type=checkbox name=pdf value=1{" checked" if k.get("pdf") else ""}>Also make PDF copies (needs LibreOffice)</label></div></div></div>
+<details class="more"{more_open}><summary><b>More options</b> &nbsp;&middot;&nbsp; staff names list, words that are not people, branding, hours file, ask the column questions again</summary>
+<div class="field"><label>Staff names list for the leak check (.txt, one name per line) <input type=file name=names_file></label>
+<div class="hint">The names found in the export are always added. If there are no names at all, nothing is made.</div></div>
+<div class="field"><label>Words that are not people (one per line) <textarea name=allow rows=2>{e(k.get("allow", ""))}</textarea></label>
+<div class="hint">Only if the leak check stopped on a company or team word that is also on the names list (for example a
+team called "Berger"). Each word you add here is not treated as a name.</div></div>
+<div class="row" style="margin-top:14px">
+<div class="field"><label>Branding files (.toml) and their logo pictures <input type=file name=branding multiple></label></div>
+<div class="field"><label>Hours file (common hours CSV) <input type=file name=hours></label></div></div>
+<div class="field"><div class="choices"><label><input type=checkbox name=ask_again value=1{" checked" if k.get("ask_again") else ""}>Ask the column questions again (ignore my saved answers for this tool)</label></div></div>
+</details>
+<div class="go"><button type=submit>Check the files &rarr;</button><span class="small">Takes a few seconds. Nothing is made yet.</span></div>
+</form>"""
+    return page("DeskScribe: your files", body, step=0, heading="Your files",
+                lead="Drop in this month's ticket export. Everything stays on this computer unless you choose Claude below.")
+
+
+def screen2(token: str, run: Path, state: dict, message: str = "") -> bytes:
+    e = html.escape
+    notes = "".join(f"<li>{e(n)}</li>" for n in state["notes"]) or "<li>none</li>"
+    boxes = ""
+    for i, c in enumerate(state["clients"]):
+        what = (f'{c["count"]} ticket(s) opened or resolved in {e(state["month"])}' if c["kind"] == "export"
+                else "only named in an SLA settings file, not in the export: it will show as a problem")
+        warn = ""
+        if c["kind"] == "export" and c["name"] not in state.get("sla_clients", [c["name"]]):
+            warn = (' <span class="warn">No SLA settings file chosen for this client: it will not be built. '
+                    'Start again and add it, or untick it.</span>')
+        boxes += (f'<label><input type=checkbox name=client value="{i}" checked> <b>{e(c["name"])}</b> '
+                  f'<span class="note">({what})</span>{warn}</label>')
+    saved = ""
+    if state.get("matches_used"):
+        saved = (f'<details class="more"><summary><b>Your saved column matches</b></summary><ul>'
+                 + "".join(f"<li>{e(x)}</li>" for x in state["matches_used"])
+                 + f'</ul><p class="note">Saved in: {e(state.get("matches_path", ""))}</p></details>')
+    idle = (f'<p class="note">In the export but with nothing in {e(state["month"])} (not included): '
+            f'{e(", ".join(state["idle"]))}</p>') if state["idle"] else ""
+    body = f"""{stop_box(message) if message else ""}
+<form method=post action="/make/{e(run.name)}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Making reports... (about 15 seconds per client)';">
+<input type=hidden name=token value="{e(token)}">
+<fieldset class="clients"><legend>Clients</legend>{boxes or "<p>No client has tickets in this month.</p>"}</fieldset>{idle}
+<div class="card"><h2>What the reader reported</h2><ul>{notes}</ul></div>{saved}
+<div class="go"><button type=submit>Make reports &rarr;</button><a class="btn ghost" href="/">Start again</a></div></form>"""
+    lead = (f'Read <b>{state["rows_read"]}</b> ticket row(s). {state["names_count"]} name(s) go into the leak check. '
+            "Untick any client you do not want a report for.")
+    return page("DeskScribe: clients", body, step=1, heading="Clients", lead=lead)
+
+
+def screen_match(token: str, run: Path, state: dict, message: str = "", given: list[dict] | None = None) -> bytes:
+    e = html.escape
+    tool = dict(TOOLS).get(state["tool"], state["tool"])
+    given = given or []
+    boxes = ""
+    for i, d in enumerate(state["questions"]):
+        q = matching.Question.from_dict(d)
+        g = given[i] if i < len(given) else {"code": "", "text": ""}
+        opts = ""
+        if len(q.options) > 8:  # a long list of columns: one drop-down, nothing chosen until the person chooses
+            def _opt(code, words):
+                return f'<option value="{e(code)}"{" selected" if g["code"] == code else ""}>{e(words)}</option>'
+            cols = "".join(_opt(c, w) for c, w in q.options if c.startswith("col:"))
+            other = "".join(_opt(c, w) for c, w in q.options if not c.startswith("col:"))
+            inner = (f'<optgroup label="Columns in the export">{cols}</optgroup>'
+                     + (f'<optgroup label="Or">{other}</optgroup>' if other else "")) if cols else other
+            opts += (f'<label><select name=q{i} aria-label="{e(q.title)}"><option value="">(choose)</option>'
+                     f'{inner}</select></label>')
+
+            if q.needs_text:
+                opts += (f'<label>&nbsp;&nbsp;If the whole file is for one client, type its name: '
+                         f'<input type=text name=t{i} value="{e(g["text"])}"></label>')
+        else:
+            for code, words in q.options:
+                opts += (f'<label><input type=radio name=q{i} value="{e(code)}"'
+                         f'{" checked" if g["code"] == code else ""}> {e(words)}</label>')
+                if code in q.needs_text:
+                    opts += f'<label>&nbsp;&nbsp;Type it: <input type=text name=t{i} value="{e(g["text"])}"></label>'
+        boxes += (f'<fieldset><legend>{e(q.title)}</legend>'
+                  + (f'<div class="note">{e(q.detail)}</div>' if q.detail else "") + f'{opts}</fieldset>')
+    body = f"""{stop_box(message) if message else ""}
+<form method=post action="/match/{e(run.name)}">
+<input type=hidden name=token value="{e(token)}">{boxes}
+<div class="go"><button type=submit>Save my answers and continue &rarr;</button><a class="btn ghost" href="/">Start again</a></div></form>"""
+    lead = (f"The export does not fully fit the {e(tool)} map. Answer these and the answers are saved for next "
+            "month. Nothing is guessed.")
+    return page("DeskScribe: match your columns", body, step=0, heading="Match your columns", lead=lead)
+
+
+def _file_label(name: str) -> str:
+    kind = "Internal copy" if "_internal." in name else "Client copy" if "_client." in name else ""
+    if not kind:
+        return name
+    return f'{kind} ({"PDF" if name.lower().endswith(".pdf") else "Word"})'
+
+
+def _links(run_id: str, names: list[str]) -> str:
+    return "".join(f'<a href="/download/{run_id}/{quote(n)}" title="{html.escape(n)}">{html.escape(_file_label(n))}</a>'
+                   for n in names)
+
+
+def _month_words(month: str) -> str:
+    """2026-10 -> October 2026 (the page is in English)."""
+    try:
+        return datetime.strptime(month, "%Y-%m").strftime("%B %Y")
+    except ValueError:
+        return month
+
+
+def screen3(run: Path, state: dict) -> bytes:
+    e = html.escape
+    rows = state["rows"]
+    plain = sum(1 for r in rows if r["status"] == batch.READY)
+    look = sum(1 for r in rows if r["status"] == batch.WARN)
+    ready = plain + look
+    problems = sum(1 for r in rows if r["status"] == batch.PROBLEM)
+    cls = {batch.READY: "ready", batch.WARN: "warn", batch.PROBLEM: "problem", batch.SKIPPED: "skipped"}
+    trs = ""
+    for r in rows:
+        files = []
+        for key in ("client_copy", "internal_copy"):
+            if r[key]:
+                docx = r[key].split(" + PDF")[0]
+                files.append(docx)
+                if r[key].endswith(" + PDF"):
+                    files.append(docx[:-5] + ".pdf")
+        what = PAGE_ADVICE.get(r["problem"], r["advice"] or "")
+        warn = "; ".join(r["warnings"])
+        details = PAGE_DETAILS.get(r["details"], r["details"])
+        problem = r["problem"][:1].upper() + r["problem"][1:] if r["problem"] else ""
+        remarks = ": ".join(x for x in (f"<b>{e(problem)}</b>" if problem else "", e(details) if details else "") if x)
+        if what:
+            remarks += f"<br><b>What to do:</b> {e(what)}"
+        if warn:
+            remarks += f"<br><i>{e(warn)}</i>"
+        trs += (f'<tr><td><b>{e(r["client"])}</b></td><td><span class="pill {cls.get(r["status"], "")}">'
+                f'{e(r["status"])}</span></td><td>{remarks}</td><td class="files">{_links(run.name, files)}</td></tr>')
+    if state["commentary"] == "cloud":
+        sent = ("Because you chose Claude (cloud), only the figures tables went to Claude, one call per client: "
+                + e(commentary_mod.SENT_CLOUD) + ". Nothing else was sent.")
+    else:
+        sent = "Nothing was sent anywhere: everything stayed on this computer."
+    log = "<br>".join(e(x) for x in state["log"])
+    tool = dict(TOOLS).get(state.get("tool", ""), state.get("tool", ""))
+    lead = f'{e(_month_words(state["month"]))} &middot; {e(tool)} export &middot; <b>{ready} ready, {problems} with a problem.</b>'
+    logged = (f'<details class="more"><summary><b>What the run logged</b></summary><p class="note">{log}</p></details>'
+              if log else "")
+    body = f"""<div class="tiles"><div class="tile t-ok"><div class="n">{plain}</div><div class="w">ready to send</div></div>
+<div class="tile t-look"><div class="n">{look}</div><div class="w">ready, worth a look</div></div>
+<div class="tile t-bad"><div class="n">{problems}</div><div class="w">problem, not built</div></div></div>
+<div class="dl"><a class="btn" href="/zip/{e(run.name)}">&#8595; Download everything (zip)</a>
+<a class="btn ghost" href="/download/{e(run.name)}/{quote(state["sheet"])}">Summary sheet</a></div>
+<div class="twrap"><table><tr><th>Client</th><th>Status</th><th>Remarks</th><th>Files</th></tr>{trs}</table></div>
+<p class="small" style="margin-top:14px">The files are on this computer in: {e(str(run.resolve()))}<br>{sent}</p>
+{logged}
+<div class="go"><a class="btn ghost" href="/">Start again</a></div>"""
+    return page("DeskScribe: done", body, step=2, heading="Reports ready", lead=lead)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The server
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # quiet: the console is for faults
+        pass
+
+    # -- helpers
+    def _send(self, code: int, body: bytes, ctype: str = "text/html; charset=utf-8", extra=()) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in extra:
+            self.send_header(k, v)
+        if code >= 400:
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _plain(self, code: int, message: str) -> None:
+        self._send(code, page("DeskScribe", stop_box(message) + '<p><a href="/">Start again</a></p>'))
+
+    def _host_ok(self) -> bool:
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return True
+        self._plain(403, "Refused: this page only answers on 127.0.0.1 or localhost.")
+        return False
+
+    def _token_ok(self, token: str) -> bool:
+        if token and secrets.compare_digest(token, self.server.token):
+            return True
+        self._plain(403, "Refused: the form did not carry this page's token. Reload the page and try again.")
+        return False
+
+    def _guard(self, fn) -> None:
+        try:
+            if self._host_ok():
+                fn()
+        except Exception:  # noqa: BLE001 - never a traceback in the browser; it goes to the console
+            traceback.print_exc()
+            self.close_connection = True
+            self._plain(500, "Something went wrong inside the tool. The details are in the console window.")
+
+    # -- GET
+    def do_GET(self):
+        self._guard(self._get)
+
+    def _get(self):
+        path = urlsplit(self.path).path
+        work: Path = self.server.work
+        if path == "/":
+            return self._send(200, screen1(self.server.token))
+        parts = path.split("/", 3)  # "", kind, run id, rest
+        kind = parts[1] if len(parts) > 1 else ""
+        run = run_folder(work, parts[2]) if len(parts) > 2 else None
+        if kind == "run" and run:
+            state = read_state(run)
+            if state["stage"] == "done":
+                return self._send(200, screen3(run, state))
+            if state["stage"] == "checked":
+                return self._send(200, screen2(self.server.token, run, state))
+            if state["stage"] == "match":
+                return self._send(200, screen_match(self.server.token, run, state))
+        if kind == "zip" and run:
+            state = read_state(run)
+            if state["stage"] == "done":
+                return self._file(run / state["zip"], run)
+        if kind == "download" and run and len(parts) > 3 and "\x00" not in unquote(parts[3]):
+            reports = (run / "reports").resolve()
+            target = (reports / unquote(parts[3])).resolve()
+            if target.is_file() and target.is_relative_to(reports):
+                return self._file(target, reports)
+        self._plain(404, "Not found.")
+
+    def _file(self, target: Path, root: Path) -> None:
+        target = target.resolve()
+        if not target.is_file() or not target.is_relative_to(root.resolve()):
+            return self._plain(404, "Not found.")
+        name = target.name
+        ctype = TYPES.get(target.suffix.lower(), "application/octet-stream")
+        ascii_name = re.sub(r'[^A-Za-z0-9._ -]', "_", name)
+        self._send(200, target.read_bytes(), ctype,
+                   [("Content-Disposition", f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}")])
+
+    # -- POST
+    def do_POST(self):
+        self._guard(self._post)
+
+    def _post(self):
+        path = urlsplit(self.path).path
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            return self._plain(411, "The request has no length.")
+        if length < 0:
+            return self._plain(400, "The request has a wrong length.")
+        limit = MAX_UPLOAD if path == "/check" else MAX_FORM
+        if length > limit:
+            what = f"{limit // (1024 * 1024)} MB" if limit >= 1024 * 1024 else f"{limit} bytes"
+            return self._plain(413, f"The files are too big: {length / 1024 / 1024:.1f} MB in all, and the limit "
+                                    f"is {what} for everything together. Nothing was saved.")
+        body = self.rfile.read(length)
+        work: Path = self.server.work
+        if path == "/check":
+            try:
+                fields = parse_multipart(self.headers.get("Content-Type", ""), body)
+            except Stop as e:
+                return self._plain(400, str(e))
+            if not self._token_ok(_text(fields, "token")):
+                return
+            try:
+                with _lock:
+                    run_id = check_files(work, fields)
+            except Stop as e:
+                return self._send(200, screen1(self.server.token, str(e), kept_choices(fields)))
+            except STOP_ERRORS as e:
+                return self._send(200, screen1(self.server.token, str(e), kept_choices(fields)))
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                return self._send(200, screen1(self.server.token, f"something unexpected went wrong "
+                                                                 f"({type(e).__name__}); the details are in the "
+                                                                 f"console window", kept_choices(fields)))
+            run = work / run_id
+            state = read_state(run)
+            if state["stage"] == "match":
+                return self._send(200, screen_match(self.server.token, run, state))
+            return self._redirect(f"/run/{run_id}")
+        mm = re.fullmatch(r"/match/([^/]+)", path)
+        if mm:
+            form = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+            if not self._token_ok((form.get("token") or [""])[0]):
+                return
+            run = run_folder(work, mm.group(1))
+            if not run:
+                return self._plain(404, "Not found.")
+            if read_state(run)["stage"] != "match":
+                return self._plain(409, "This run is not waiting for column answers. Start again for a new run.")
+            try:
+                with _lock:
+                    if read_state(run)["stage"] != "match":
+                        return self._plain(409, "This run is not waiting for column answers. Start again.")
+                    message, given = apply_answers(run, form)
+            except (Stop,) + STOP_ERRORS as e:
+                return self._send(200, screen1(self.server.token, str(e), keep_from_state(read_state(run))))
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                return self._send(200, screen1(self.server.token, f"something unexpected went wrong "
+                                                                 f"({type(e).__name__}); the details are in the "
+                                                                 f"console window", keep_from_state(read_state(run))))
+            state = read_state(run)
+            if message or state["stage"] == "match":
+                return self._send(200, screen_match(self.server.token, run, state, message, given))
+            return self._redirect(f"/run/{run.name}")
+        m = re.fullmatch(r"/make/([^/]+)", path)
+        if m:
+            form = parse_qs(body.decode("utf-8", "replace"))
+            if not self._token_ok((form.get("token") or [""])[0]):
+                return
+            run = run_folder(work, m.group(1))
+            if not run:
+                return self._plain(404, "Not found.")
+            state = read_state(run)
+            if state["stage"] != "checked":
+                return self._plain(409, "Reports for this run were already made. Start again for a new run.")
+            picked = [int(x) for x in form.get("client", []) if x.isdigit()]
+            try:
+                with _lock:
+                    make_reports(run, picked)
+            except (Stop,) + STOP_ERRORS as e:
+                return self._send(200, screen2(self.server.token, run, state, str(e)))
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                return self._send(200, screen2(self.server.token, run, state,
+                                               f"something unexpected went wrong ({type(e).__name__}); the details "
+                                               f"are in the console window"))
+            return self._redirect(f"/run/{run.name}")
+        self._plain(404, "Not found.")
+
+    def _redirect(self, where: str) -> None:
+        self.send_response(303)
+        self.send_header("Location", where)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class PageServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """A browser that drops a connection (closed tab, reload) is normal: no traceback in the window, which a
+        service manager would read as a crash (Step 18). Every other error is still printed in full."""
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def make_server(port: int = DEFAULT_PORT, work: str | Path = DEFAULT_WORK) -> ThreadingHTTPServer:
+    server = PageServer(("127.0.0.1", port), Handler)  # never 0.0.0.0
+    server.daemon_threads = True
+    server.token = secrets.token_urlsafe(32)
+    server.work = Path(work)
+    return server
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m servicebrief.page",
+                                 description="A local web page for the monthly run (this computer only).")
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--work", default=str(DEFAULT_WORK), help="folder for the runs (a new folder per run)")
+    a = ap.parse_args(argv)
+    try:
+        server = make_server(a.port, a.work)
+    except OSError as e:
+        print(f"Stopped: cannot listen on 127.0.0.1:{a.port} ({e})")
+        return 2
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    print(f"DeskScribe page: {url}  (this computer only; runs go to {Path(a.work).resolve()}; Ctrl+C to stop)", flush=True)
+    if not a.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("Stopped.")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

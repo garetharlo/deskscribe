@@ -1,0 +1,10 @@
+# Real customer data and reports never go into git
+data/real/
+data/uci498/
+out/
+*.zip
+__pycache__/
+.pytest_cache/
+.venv/
+# Demo data is made by tools/make_demo_data.py (same seed = same files)
+data/demo/

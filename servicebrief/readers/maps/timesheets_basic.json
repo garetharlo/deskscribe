@@ -1,0 +1,12 @@
+{
+  "tool": "Timesheet export (one row per booking)",
+  "delimiter": ",",
+  "encoding": "utf-8-sig",
+  "date_format": "%d.%m.%Y",
+  "decimal": ".",
+  "columns": {"person": "Employee", "date": "Date", "client": "Customer", "team": "Team", "hours": "Hours",
+              "overtime": "Overtime"},
+  "overtime_values": {"Y": true, "N": false},
+  "person_columns": ["Employee"],
+  "free_text_columns": ["Comment"]
+}

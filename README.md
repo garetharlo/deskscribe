@@ -1,0 +1,126 @@
+# DeskScribe
+
+DeskScribe turns a service desk's ticket export into a monthly service review in Word (and PDF), in English or
+German, with figures, charts and draft commentary. It is meant for IT service managers and managed service providers
+with several clients.
+
+It runs on your own computer. For each client it makes two copies: one for the client and one for internal use.
+
+**Status:** an early project, shared as it is. It has been built and tested with made-up data and small public or
+trial samples, not used in production. It is not actively maintained. Check every figure before you send a report.
+
+## What it reads
+
+CSV exports from ServiceNow, Jira Service Management, TOPdesk, Freshservice and Zendesk (English or German column
+names). If your columns differ, the page asks you to match them. Product names belong to their owners; this project
+is not affiliated with any of them.
+
+## Try it
+
+Needs Python 3.12. In PowerShell, from this folder:
+
+```powershell
+pip install -r requirements.txt
+```
+
+Make some made-up data and settings:
+
+```powershell
+python tools/make_demo_data.py
+```
+
+```powershell
+python tools/make_demo_sla.py
+```
+
+Build the reports for the three made-up clients:
+
+```powershell
+python -m servicebrief.batch --tickets data/demo/tickets.csv --month 2026-11 --names data/demo/staff_names.txt --sla-dir data/demo --out out/example --commentary rules
+```
+
+Or use the page in your browser:
+
+```powershell
+python -m servicebrief.page
+```
+
+(The Python package is called `servicebrief`, the project's first name.)
+
+PDF copies need [LibreOffice](https://www.libreoffice.org/).
+
+## Privacy
+
+- Figures are calculated by the code. Commentary comes from fixed rules unless you choose a model.
+- A local model keeps everything on your computer.
+- `--local-url` and `--model` point it at any OpenAI-compatible local server, such as Ollama or LM Studio.
+- The optional cloud commentary (needs your own `ANTHROPIC_API_KEY`, and costs money) sends the figures table, with
+  its labels and the ticket type, channel and priority names, to Anthropic. See `docs/report-rules.md`.
+- A leak check looks for names and other personal details before a report is written. It is a safety net, not a
+  guarantee. Read each report yourself.
+
+## Tests
+
+```powershell
+pip install -r requirements-dev.txt
+```
+
+Some tests need the made-up data first:
+
+```powershell
+python tools/make_demo_data.py
+```
+
+```powershell
+python tools/make_demo_sla.py
+```
+
+```powershell
+python tools/make_demo_sla.py --business
+```
+
+```powershell
+python -m pytest
+```
+
+## More
+
+- `docs/ticket-format.md`, `docs/hours-format.md`: input formats
+- `docs/figure-definitions.md`: how each figure is worked out
+- `docs/report-rules.md`, `docs/number-check.md`: what goes in a report and how numbers are checked
+- `tools/build_exe.py`: builds a Windows program (`docs/how-to-windows-program.md`)
+
+Much of the code was written with AI coding assistants.
+
+## Ideas for anyone who picks this up
+
+None of these are built or promised.
+
+**Easier to use**
+
+- Remember each client's SLA, branding and staff-names files from month to month.
+- Create and edit SLA and branding settings in the page instead of in `.toml` files.
+- A ready-made Windows download, built automatically with GitHub Actions.
+- Set the local model's address and name in the page.
+
+**Inputs and accuracy**
+
+- Read Excel (`.xlsx`) ticket exports directly.
+- Support more ticket tools, such as HaloPSA, ConnectWise, Autotask or ManageEngine.
+- Leave "waiting for customer" time out when SLA times are worked out from the ticket times.
+
+**Outputs**
+
+- PowerPoint (`.pptx`) export.
+- More languages.
+
+## Sample data and licence
+
+Code: MIT, see `LICENSE`.
+
+`tests/data/real/servicenow_uci498_sample.csv` is a sample of the "Incident management process enriched event log"
+(UCI Machine Learning Repository, dataset 498, https://archive.ics.uci.edu/dataset/498; Amaral, Fantinato, Peres,
+2018), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: one row per incident, and the
+missing-value marker `?` written as an empty cell. `tests/data/real/README.md` has the details. Figures in
+`tests/data/delivery_analytics_effort_by_category.csv` come from the author's earlier analysis of that same dataset.
+These files are not covered by the MIT licence.

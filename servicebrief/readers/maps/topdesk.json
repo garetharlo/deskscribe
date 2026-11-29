@@ -1,0 +1,28 @@
+{
+  "tool": "TOPdesk",
+  "delimiter": ";",
+  "encoding": "utf-8-sig",
+  "date_format": "%d-%m-%Y %H:%M",
+  "client": {"column": "Branch"},
+  "columns": {"ticket_id": "Incident number", "category": "Category", "subcategory": "Subcategory",
+              "assignment_group": "Operator group", "short_description": "Brief description"},
+  "values": {
+    "type": {"column": "Call type", "map": {"Incident": "incident", "Request": "request", "Change": "change",
+                                            "Problem": "problem"}},
+    "priority": {"column": "Priority", "map": {"P1 - Critical": "P1", "P2 - High": "P2", "P3 - Normal": "P3",
+                                               "P4 - Low": "P4"}},
+    "status": {"column": "Status", "map": {"Registered": "open", "In progress": "in_progress",
+                                           "Waiting for user": "on_hold", "Completed": "resolved",
+                                           "Closed": "closed", "Cancelled": "cancelled"}},
+    "channel": {"column": "Entry type", "blank": "",
+                "map": {"Telephone": "phone", "Email": "email", "Self-Service Portal": "portal", "Chat": "chat",
+                        "Walk-in": "walk-in", "Monitoring": "monitoring", "Other": "other"}}
+  },
+  "dates": {"opened_at": "Call date", "first_response_at": "Response date", "resolved_at": "Completed date",
+            "closed_at": "Closed date"},
+  "counts": {"reassignment_count": {"column": "Number of reassignments"}},
+  "yes_no_counts": {"reopen_count": {"column": "Reopened", "yes": "Yes", "no": "No"}},
+  "flag_from_target": {"sla_resolution_met": {"done": "Completed date", "target": "Target date"}},
+  "person_columns": ["Caller", "Operator"],
+  "not_in_export": ["sla_response_met", "first_contact_resolution"]
+}

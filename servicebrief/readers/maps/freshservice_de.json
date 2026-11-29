@@ -1,0 +1,30 @@
+{
+  "tool": "Freshservice (German interface)",
+  "delimiter": ",",
+  "date_format": "%d.%m.%Y %H:%M:%S",
+  "client": {"column": "Abteilung"},
+  "columns": {"ticket_id": "Ticket-ID", "category": "Kategorie", "subcategory": "Unterkategorie",
+              "assignment_group": "Gruppe", "short_description": "Betreff"},
+  "values": {
+    "type": {"column": "Typ", "map": {"Vorfall": "incident", "Serviceanfrage": "request", "Änderung": "change",
+                                      "Problem": "problem"}},
+    "priority": {"column": "Priorität", "map": {"Dringend": "P1", "Hoch": "P2", "Mittel": "P3", "Niedrig": "P4"}},
+    "status": {"column": "Status", "map": {"Offen": "open", "Ausstehend": "on_hold", "Gelöst": "resolved",
+                                           "Geschlossen": "closed"}},
+    "channel": {"column": "Quelle", "blank": "",
+                "map": {"Telefon": "phone", "E-Mail": "email", "Portal": "portal", "Chat": "chat",
+                        "Persönlich": "walk-in", "Überwachung": "monitoring", "Sonstiges": "other"}}
+  },
+  "dates": {"opened_at": "Erstellungsdatum", "first_response_at": "Zeitpunkt der ersten Antwort",
+            "resolved_at": "Lösungszeitpunkt", "closed_at": "Abschlusszeitpunkt"},
+  "flags": {
+    "sla_resolution_met": {"column": "Lösungsstatus", "map": {"Innerhalb SLA": "true", "SLA verletzt": "false"}},
+    "sla_response_met": {"column": "Status der ersten Antwort",
+                         "map": {"Innerhalb SLA": "true", "SLA verletzt": "false"}}
+  },
+  "tags": {"column": "Tags", "separator": ",", "true_flags": {"fcr": "first_contact_resolution"},
+           "absent_is_false": true, "status_if": {"cancelled": "cancelled"}},
+  "person_columns": ["Name des Anfragenden", "Agent"],
+  "email_columns": ["E-Mail des Anfragenden"],
+  "not_in_export": ["reassignment_count", "reopen_count"]
+}

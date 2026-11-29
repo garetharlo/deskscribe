@@ -1,0 +1,35 @@
+{
+  "tool": "ServiceNow",
+  "delimiter": ",",
+  "encoding": ["utf-8-sig", "cp1252"],
+  "date_format": "%Y-%m-%d %H:%M:%S",
+  "client": {"column": "company"},
+  "columns": {"ticket_id": "number", "category": "category", "subcategory": "subcategory",
+              "assignment_group": "assignment_group", "short_description": "short_description"},
+  "values": {
+    "type": {"column": "sys_class_name",
+             "map": {"incident": "incident", "sc_request": "request", "change_request": "change", "problem": "problem",
+                     "Incident": "incident", "Request": "request", "Change Request": "change", "Problem": "problem"}},
+    "priority": {"column": "priority",
+                 "map": {"1 - Critical": "P1", "2 - High": "P2", "3 - Moderate": "P3", "4 - Low": "P4"}},
+    "status": {"column": "state",
+               "map": {"New": "open", "In Progress": "in_progress", "On Hold": "on_hold", "Resolved": "resolved",
+                       "Closed": "closed", "Canceled": "cancelled", "Cancelled": "cancelled",
+                       "Active": "in_progress", "Awaiting User Info": "on_hold", "Awaiting Vendor": "on_hold",
+                       "Awaiting Problem": "on_hold", "Awaiting Evidence": "on_hold"}},
+    "channel": {"column": "contact_type", "blank": "",
+                "map": {"phone": "phone", "email": "email", "self-service": "portal", "chat": "chat",
+                        "walk-in": "walk-in", "monitoring": "monitoring", "other": "other",
+                        "Phone": "phone", "Email": "email", "Self service": "portal",
+                        "Self-service": "portal", "Walk-in": "walk-in"}}
+  },
+  "dates": {"opened_at": "opened_at", "first_response_at": "first_response_at", "resolved_at": "resolved_at",
+            "closed_at": "closed_at"},
+  "counts": {"reassignment_count": {"column": "reassignment_count"}, "reopen_count": {"column": "reopen_count"}},
+  "flags": {
+    "sla_resolution_met": {"column": "made_sla", "map": {"true": "true", "false": "false"}},
+    "sla_response_met": {"column": "u_response_sla_met", "map": {"true": "true", "false": "false"}},
+    "first_contact_resolution": {"column": "u_first_contact_resolution", "map": {"true": "true", "false": "false"}}
+  },
+  "person_columns": ["assigned_to", "caller_id"]
+}

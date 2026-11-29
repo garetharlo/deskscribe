@@ -1,0 +1,33 @@
+{
+  "tool": "Freshservice",
+  "delimiter": ",",
+  "date_format": "%Y-%m-%d %H:%M:%S",
+  "client": {"column": "Department"},
+  "columns": {"ticket_id": "Ticket Id", "category": "Category", "subcategory": "Sub-Category",
+              "assignment_group": "Group", "short_description": "Subject"},
+  "values": {
+    "type": {"column": "Type", "map": {"Incident": "incident", "Service Request": "request", "Change": "change",
+                                       "Problem": "problem"}},
+    "priority": {"column": "Priority", "map": {"Urgent": "P1", "High": "P2", "Medium": "P3", "Low": "P4"}},
+    "status": {"column": "Status", "map": {"Open": "open", "Pending": "on_hold", "Resolved": "resolved",
+                                           "Closed": "closed"}},
+    "channel": {"column": "Source", "blank": "",
+                "map": {"Phone": "phone", "Email": "email", "Portal": "portal", "Chat": "chat", "Walkup": "walk-in",
+                        "Monitoring": "monitoring", "Other": "other",
+                        "Feedback widget": "portal", "Yammer": "chat", "AWS Cloudwatch": "monitoring",
+                        "Pagerduty": "monitoring", "Slack": "chat", "Chatbot": "chat", "Workplace": "chat",
+                        "Employee Onboarding": "other", "Alerts": "monitoring", "MS Teams": "chat",
+                        "Employee Offboarding": "other"}}
+  },
+  "dates": {"opened_at": "Created Date", "first_response_at": "First Responded Time", "resolved_at": "Resolved Time",
+            "closed_at": "Closed Time"},
+  "flags": {
+    "sla_resolution_met": {"column": "Resolution Status", "map": {"Within SLA": "true", "SLA Violated": "false"}},
+    "sla_response_met": {"column": "First Response Status", "map": {"Within SLA": "true", "SLA Violated": "false"}}
+  },
+  "tags": {"column": "Tags", "separator": ",", "true_flags": {"fcr": "first_contact_resolution"},
+           "absent_is_false": true, "status_if": {"cancelled": "cancelled"}},
+  "person_columns": ["Requester Name", "Agent"],
+  "email_columns": ["Requester Email"],
+  "not_in_export": ["reassignment_count", "reopen_count"]
+}

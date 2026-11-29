@@ -1,0 +1,32 @@
+{
+  "tool": "ServiceNow (German interface)",
+  "delimiter": ",",
+  "encoding": ["utf-8-sig", "cp1252"],
+  "date_format": "%d.%m.%Y %H:%M:%S",
+  "client": {"column": "Kunde"},
+  "columns": {"ticket_id": "Nummer", "category": "Kategorie", "subcategory": "Unterkategorie",
+              "assignment_group": "Zuweisungsgruppe", "short_description": "Kurzbeschreibung"},
+  "values": {
+    "type": {"column": "Klasse",
+             "map": {"Incident": "incident", "Anfrage": "request", "Change": "change", "Problem": "problem"}},
+    "priority": {"column": "Priorität",
+                 "map": {"1 - Kritisch": "P1", "2 - Hoch": "P2", "3 - Mittel": "P3", "4 - Niedrig": "P4"}},
+    "status": {"column": "Status",
+               "map": {"Neu": "open", "In Bearbeitung": "in_progress", "Zurückgestellt": "on_hold",
+                       "Gelöst": "resolved", "Geschlossen": "closed", "Abgebrochen": "cancelled",
+                       "Storniert": "cancelled"}},
+    "channel": {"column": "Kontakttyp", "blank": "",
+                "map": {"Telefon": "phone", "E-Mail": "email", "Self-Service": "portal", "Chat": "chat",
+                        "Vor Ort": "walk-in", "Überwachung": "monitoring", "Sonstiges": "other"}}
+  },
+  "dates": {"opened_at": "Geöffnet", "first_response_at": "Erste Antwort", "resolved_at": "Gelöst am",
+            "closed_at": "Geschlossen am"},
+  "counts": {"reassignment_count": {"column": "Anzahl Neuzuweisungen"},
+             "reopen_count": {"column": "Anzahl Wiedereröffnungen"}},
+  "flags": {
+    "sla_resolution_met": {"column": "SLA erfüllt", "map": {"true": "true", "false": "false"}},
+    "sla_response_met": {"column": "Reaktions-SLA erfüllt", "map": {"true": "true", "false": "false"}},
+    "first_contact_resolution": {"column": "Erstlösung", "map": {"true": "true", "false": "false"}}
+  },
+  "person_columns": ["Zugewiesen an", "Anrufer"]
+}

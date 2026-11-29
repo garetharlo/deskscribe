@@ -1,0 +1,19 @@
+{
+  "tool": "Shift plan (Excel grid: people in rows, days in columns)",
+  "name_header": "Name",
+  "team_header": "Team",
+  "header_search_rows": 10,
+  "skip_sheets": ["Codes"],
+  "skip_row_labels": ["Total", "Totals", "Summe", "Total hours"],
+  "blank_means": "off",
+  "codes": {
+    "F":  {"hours": 8.0, "kind": "work"},
+    "M":  {"hours": 8.0, "kind": "work"},
+    "S":  {"hours": 8.0, "kind": "work"},
+    "T":  {"hours": 4.0, "kind": "work"},
+    "U":  {"hours": 0.0, "kind": "vacation"},
+    "K":  {"hours": 0.0, "kind": "sick"},
+    "FT": {"hours": 0.0, "kind": "holiday"},
+    "X":  {"hours": 0.0, "kind": "off"}
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "tool": "TOPdesk (German interface)",
+  "delimiter": ";",
+  "encoding": "utf-8-sig",
+  "date_format": "%d.%m.%Y %H:%M",
+  "client": {"column": "Filiale"},
+  "columns": {"ticket_id": "Meldungsnummer", "category": "Kategorie", "subcategory": "Unterkategorie",
+              "assignment_group": "Operatorgruppe", "short_description": "Kurzbeschreibung"},
+  "values": {
+    "type": {"column": "Meldungsart", "map": {"Störung": "incident", "Anfrage": "request", "Änderung": "change",
+                                              "Problem": "problem"}},
+    "priority": {"column": "Priorität", "map": {"P1 - Kritisch": "P1", "P2 - Hoch": "P2", "P3 - Normal": "P3",
+                                                "P4 - Niedrig": "P4"}},
+    "status": {"column": "Status", "map": {"Registriert": "open", "In Bearbeitung": "in_progress",
+                                           "Warten auf Benutzer": "on_hold", "Erledigt": "resolved",
+                                           "Geschlossen": "closed", "Abgebrochen": "cancelled"}},
+    "channel": {"column": "Meldungseingang", "blank": "",
+                "map": {"Telefon": "phone", "E-Mail": "email", "Self-Service-Portal": "portal", "Chat": "chat",
+                        "Persönlich": "walk-in", "Monitoring": "monitoring", "Sonstiges": "other"}}
+  },
+  "dates": {"opened_at": "Meldungsdatum", "first_response_at": "Reaktionsdatum", "resolved_at": "Erledigt am",
+            "closed_at": "Abgeschlossen am"},
+  "counts": {"reassignment_count": {"column": "Anzahl Weiterleitungen"}},
+  "yes_no_counts": {"reopen_count": {"column": "Wiedereröffnet", "yes": "Ja", "no": "Nein"}},
+  "flag_from_target": {"sla_resolution_met": {"done": "Erledigt am", "target": "Zieldatum"}},
+  "person_columns": ["Anmelder", "Bearbeiter"],
+  "not_in_export": ["sla_response_met", "first_contact_resolution"]
+}

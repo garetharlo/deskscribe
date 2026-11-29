@@ -1,0 +1,33 @@
+{
+  "tool": "Jira Service Management",
+  "delimiter": ",",
+  "date_formats": ["%d/%b/%y %I:%M %p", "%d/%b/%Y %I:%M %p"],
+  "client": {"column": "Custom field (Organizations)"},
+  "columns": {"ticket_id": "Issue key", "category": "Component/s", "subcategory": "Custom field (Request Type)",
+              "short_description": "Summary"},
+  "values": {
+    "type": {"column": "Issue Type",
+             "map": {"Incident": "incident", "Service Request": "request", "Change": "change", "Problem": "problem",
+                     "[System] Incident": "incident", "[System] Service request": "request",
+                     "[System] Service request with approvals": "request", "[System] Change": "change",
+                     "[System] Problem": "problem"}},
+    "priority": {"column": "Priority", "map": {"Highest": "P1", "High": "P2", "Medium": "P3", "Low": "P4"}},
+    "status": {"column": "Status",
+               "map": {"Open": "open", "In Progress": "in_progress", "Pending": "on_hold", "Resolved": "resolved",
+                       "Closed": "closed", "Canceled": "cancelled", "Cancelled": "cancelled",
+                       "Waiting for support": "open", "Work in progress": "in_progress", "Escalated": "in_progress",
+                       "Waiting for customer": "on_hold", "Completed": "resolved"}}
+  },
+  "dates": {"opened_at": "Created", "resolved_at": "Resolved"},
+  "done_at": {"column": "Status category changed"},
+  "flags": {
+    "sla_resolution_met": {"column": "Custom field (Time to resolution)", "map": {"Met": "true", "Breached": "false"}},
+    "sla_response_met": {"column": "Custom field (Time to first response)", "map": {"Met": "true", "Breached": "false"}}
+  },
+  "tags": {"column": "Labels", "separator": " ", "true_flags": {"fcr": "first_contact_resolution"},
+           "absent_is_false": true},
+  "person_columns": ["Assignee", "Reporter"],
+  "more_person_columns": ["Creator", "Project lead", "Custom field (Request participants)",
+                          "Custom field (Incident manager)", "Custom field (Responders)"],
+  "not_in_export": ["reassignment_count", "reopen_count", "first_response_at", "channel", "assignment_group"]
+}
