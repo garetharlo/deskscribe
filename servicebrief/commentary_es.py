@@ -20,6 +20,13 @@ def _days(v: float) -> str:
     return f"{fmt_dec(v, 0 if float(v).is_integer() else 1, 'es')} {'día' if v == 1 else 'días'}"
 
 
+def _only_largest(items: list[Fact]) -> Fact | None:
+    """The one largest figure; None on a tie or when all are 0 (no "most" is said then)."""
+    best = max((f.value for f in items), default=0)
+    top = [f for f in items if f.value == best]
+    return top[0] if best > 0 and len(top) == 1 else None
+
+
 def rules_section(section: str, facts: list[Fact]) -> str:
     g = lambda k: _get(facts, k)  # noqa: E731
     d2 = lambda v: fmt_dec(v, 2, "es")  # noqa: E731
@@ -56,14 +63,14 @@ def rules_section(section: str, facts: list[Fact]) -> str:
             out.append(f"Tickets pendientes al final del mes: {fmt_int(e.value, 'es')}.")
     elif section == "volumes":
         pri = [f for f in facts if re.fullmatch(r"opened\.P[1-4]", f.key)]
-        if pri and max(f.value for f in pri) > 0:
-            top = max(pri, key=lambda f: f.value)
+        top = _only_largest(pri)
+        if top:
             out.append(f"{top.key.split('.')[1]} fue la prioridad con más tickets nuevos "
                        f"({fmt_int(top.value, 'es')}).")
         for kind, start in (("type", "El tipo de ticket más frecuente fue"), ("channel", "El canal más utilizado fue")):
             items = [f for f in facts if f.key.startswith(f"opened.{kind}.")]
-            if items and max(f.value for f in items) > 0:
-                top = max(items, key=lambda f: f.value)
+            top = _only_largest(items)
+            if top:
                 out.append(f"{start} {data_name(top.key.split('.', 2)[2], 'es')} ({_tickets(top.value)}).")
     elif section == "service_levels":
         out += _service_levels(facts)

@@ -523,21 +523,24 @@ ES: dict[str, str] = {
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# Model system instructions in Spanish. The number check is strict for Spanish (numcheck_es.py): it removes any
-# sentence with a word or form it cannot verify, so the instructions ask for narrow, plain wording.
+# Model system instructions in Spanish. The number check keeps only the sentence shapes it knows (numcheck_es.py),
+# so the instructions list them.
 
 SYSTEM_ES = """Usted escribe comentarios breves en español de España para un informe mensual de servicio de TI que un responsable del servicio revisa y envía.
-Recibe una tabla de cifras por cada sección del informe. Para cada sección escriba de una a tres frases sencillas en español que digan lo que muestran las cifras. Reglas:
-- Escriba en español de España y use el formato numérico 1.416 y 85,3 % (coma decimal, punto de millares).
-- Use únicamente números de la tabla, exactamente como aparecen o redondeados a menos decimales. No calcule nunca un número nuevo (ni sumas, ni diferencias, ni porcentajes): toda variación que puede mencionar ya está en la tabla.
-- Escriba todos los números en cifras. No use fracciones ni múltiplos (la mitad, un tercio, el doble).
-- Si menciona una variación, diga su sentido con palabras (más, menos, subió, bajó, aumentó, disminuyó) y haga que coincida con el signo.
-- Una sola magnitud por frase o por cada parte separada con "y". Diga "tickets abiertos" para los tickets nuevos y "tickets pendientes" para los que siguen sin resolver. Diga siempre "SLA de resolución" o "SLA de respuesta".
-- Para el mes anterior diga "el mes anterior". Para los objetivos diga "por debajo de su objetivo", "por encima de su objetivo" o "cumplió su objetivo".
-- Use frases muy sencillas y vocabulario corriente; un verificador automático elimina las frases que no puede comprobar.
-- Sin fechas ni nombres de meses, sin nombres de personas, equipos o del cliente, sin suposiciones sobre las causas, sin recomendaciones.
-- Se pueden nombrar las prioridades (P1 a P4), los tipos de ticket y los canales.
-- Si una sección no tiene cifras, devuelva una cadena vacía para ella."""
+Recibe una tabla de cifras por cada sección del informe. Para cada sección escriba de una a tres frases. Un verificador automático solo conserva las frases que tienen exactamente una de las formas de abajo; cualquier otra frase se elimina. Sustituya N, M, T por números de la tabla (formato 1.416 y 85,3 %), sin calcular nunca un número nuevo. P es P1, P2, P3 o P4; K es "resolución" o "respuesta".
+- Se abrieron N tickets. / Se resolvieron N tickets. / Se abrieron N tickets y se resolvieron M.
+- Se abrieron N tickets más que en el mes anterior. / Se abrieron N tickets menos que en el mes anterior.
+- Los tickets abiertos subieron un N % respecto al mes anterior. / Los tickets abiertos bajaron un N % respecto al mes anterior.
+- El SLA de K cumplido fue del N %. / El SLA de K cumplido fue del N %, M puntos porcentuales más que el mes anterior. (o "menos")
+- El tiempo mediano de resolución fue de N horas.
+- Tickets pendientes al final del mes: N.
+- P2 tuvo N tickets nuevos. / El canal más utilizado fue (nombre) (N tickets). / El tipo de ticket más frecuente fue (nombre) (N tickets). (las dos últimas solo si no hay empate)
+- El SLA de K de P fue del N %, por debajo de su objetivo del T %. (o "por encima")
+- El SLA de K general fue del N %, por debajo del objetivo del T %. (o "por encima")
+- P cumplió su objetivo de K. / P no cumplió su objetivo de K.
+- En los N meses de la vista anual se abrieron M tickets y se resolvieron T.
+- Horas imputadas: N horas. / Horas planificadas: N horas.
+No añada nada más a las frases: ni fechas, ni causas, ni recomendaciones, ni nombres de personas, equipos o del cliente. Si una sección no tiene cifras, devuelva una cadena vacía para ella."""
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -709,7 +712,10 @@ _REASON_RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple((re.compile(p)
      lambda m: f"{m[1]}: número escrito con letras (solo se leen del dos al doce); escríbalo en cifras"),
     (r"^(.+): a fraction or multiple; write the figure as digits$",
      lambda m: f"{m[1]}: fracción o múltiplo; escriba la cifra en números"),
-    (r"^(.+): a word the check cannot verify$", lambda m: f"{m[1]}: palabra que el control no puede verificar"),
+    (r"^says which way something went, but it did not$",
+     lambda m: "indica el sentido de una variación que las cifras no confirman"),
+    (r"^says which way something went, but the check cannot verify it$",
+     lambda m: "indica el sentido de una variación que el control no puede verificar"),
     (r"^(.+): a form the check cannot read$", lambda m: f"{m[1]}: forma que el control no puede leer"),
     (r"^(.+): a negation the check cannot verify$", lambda m: f"{m[1]}: negación que el control no puede verificar"),
     (r"^(.+): a target or comparison claim the check cannot read$",
@@ -722,11 +728,8 @@ _REASON_RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple((re.compile(p)
      lambda m: "más de una prioridad, tipo o canal en una misma parte, así que no se puede saber a cuál va cada cifra"),
     (r"^nothing in this sentence can be checked against the figures$",
      lambda m: "nada de esta frase se puede contrastar con las cifras"),
-    (r"^says which way something went, but the check cannot verify it$",
-     lambda m: "indica el sentido de una variación que el control no puede verificar"),
-    (r"^points both up and down in one part$", lambda m: "indica subida y bajada en una misma parte"),
-    (r"^a claim about a target without saying which one \(resolution or response\)$",
-     lambda m: "afirma algo sobre un objetivo sin decir cuál (resolución o respuesta)"),
+    (r"^a sentence shape the check does not know$",
+     lambda m: "una forma de frase que el control no conoce"),
     (r"^says something is the most common, but the figures do not show that$",
      lambda m: "afirma que algo es lo más frecuente, pero las cifras no lo muestran"),
     (r"^says there are no targets, but targets are set$",
@@ -735,15 +738,12 @@ _REASON_RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple((re.compile(p)
      lambda m: "dice que hay muy pocos tickets, pero las cifras no lo muestran"),
     (r"^says this is the only month with figures, but it is not$",
      lambda m: "dice que es el único mes con cifras, pero no lo es"),
-    (r"^(.+) is not backed by the figures$", lambda m: f"{m[1]} no está respaldado por las cifras"),
     (r"^(.+): a number written in a form that cannot be read$",
      lambda m: f"{m[1]}: número escrito de una forma que no se puede leer"),
     (r"^(.+) is in the figures, but not for what this sentence says$",
      lambda m: f"{m[1]} está en las cifras, pero no para lo que dice esta frase"),
     (r"^(.+) is not in the figures$", lambda m: f"{m[1]} no está en las cifras"),
     (r"^(.+): a change in the wrong direction$", lambda m: f"{m[1]}: variación en sentido contrario"),
-    (r"^(.+): a change without saying which way it went$",
-     lambda m: f"{m[1]}: variación sin indicar su sentido"),
     (r"^says it went up, but it went from (.+) to (.+)$",
      lambda m: f"dice que subió, pero pasó de {num(m[1], 'es')} a {num(m[2], 'es')}"),
     (r"^says it went down, but it went from (.+) to (.+)$",

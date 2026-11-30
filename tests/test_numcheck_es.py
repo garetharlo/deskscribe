@@ -348,6 +348,57 @@ def test_review_cases_that_are_true(s):
     ok(s)
 
 
+TIE_OR_NOT = [Fact("opened.P1", 7, "count"), Fact("opened.P2", 7, "count"), Fact("opened.type.incident", 5, "count"),
+              Fact("opened.type.request", 5, "count"), Fact("opened.channel.phone", 4, "count"),
+              Fact("opened.channel.email", 4, "count")]
+MET = [Fact("sla_resolution", 86.0, "pct"), Fact("sla_resolution.P1", 95.0, "pct"),
+       Fact("target.resolution.P1", 90.0, "pct"), Fact("sla_resolution.P4", 10.0, "pct")]
+MISSED = [Fact("sla_resolution", 95.0, "pct"), Fact("target.resolution", 90.0, "pct"),
+          Fact("sla_resolution.P1", 99.0, "pct"), Fact("target.resolution.P1", 95.0, "pct"),
+          Fact("sla_resolution.P2", 50.0, "pct"), Fact("target.resolution.P2", 90.0, "pct")]
+RATES = [Fact("reopened", 6.0, "pct"), Fact("reopened.num", 6, "count"), Fact("reopened.den", 100, "count"),
+         Fact("reopened.before", 4.0, "pct"), Fact("reopened.change_pts", 2.0, "pts"),
+         Fact("reassigned", 6.0, "pct"), Fact("reassigned.change_pts", 2.0, "pts"),
+         Fact("fcr", 6.0, "pct"), Fact("fcr.change_pts", 2.0, "pts")]
+CROSS = [Fact("opened.P1", 3, "count"), Fact("opened.P2", 9, "count"), Fact("opened.channel.email", 9, "count"),
+         Fact("opened.channel.phone", 2, "count")]
+
+
+@pytest.mark.parametrize("s, facts", [
+    ("Todos los tickets cumplieron su objetivo de resolución.", MET),
+    ("Todas las prioridades cumplieron su objetivo de resolución.", MET),
+    ("Las 4 prioridades cumplieron su objetivo de resolución.", MISSED + [Fact("priorities", 4, "count")]),
+    ("Las prioridades cumplieron su objetivo de resolución.", MISSED),
+    ("Todas las prioridades con objetivo cumplieron su objetivo de resolución.", MISSED),
+    ("El pasado mes se abrieron 275 tickets.", F),
+    ("En el anterior mes se abrieron 275 tickets.", F),
+    ("El mes anterior P2 no cumplió su objetivo de resolución.", MISSED),
+    ("El mes anterior P1 cumplió su objetivo de resolución.", MISSED),
+    ("En el mes pasado P1 cumplió su objetivo de resolución.", MISSED),
+    ("Se reabrieron más tickets que el mes anterior.", RATES),
+    ("Se reasignaron más tickets que el mes anterior.", RATES),
+    ("Se resolvieron más tickets en el primer contacto que el mes anterior.", RATES),
+    ("Los tickets reabiertos aumentaron.", RATES),
+    ("El canal más utilizado de P1 fue Correo electrónico (9 tickets).", CROSS),
+    ("El canal más utilizado de P1 fue Correo electrónico.", CROSS),
+    ("P2 fue la prioridad con más tickets nuevos por Teléfono.", CROSS),
+    ("P2 fue la prioridad con más tickets nuevos por Teléfono (9).", CROSS),
+    ("El año pasado se abrieron 85 tickets.", [Fact("year.opened", 85, "count"), Fact("opened", 85, "count")]),
+    ("Los tickets pendientes bajaron de 32 a 25 y los abiertos de 236 a 275.", F),
+    ("Se abrieron 400 tickets, y se resolvieron aún más.",
+     [Fact("opened", 400, "count"), Fact("resolved", 296, "count")]),
+    ("P1 fue la prioridad con más tickets nuevos (7).", TIE_OR_NOT),
+    ("El tipo de ticket más frecuente fue Incidencia (5 tickets).", TIE_OR_NOT),
+    ("El canal más utilizado fue Teléfono (4 tickets).", TIE_OR_NOT),
+])
+def test_independent_check_false_passes(s, facts):
+    bad(s, facts)
+
+
+def test_rules_say_no_most_on_a_tie():
+    assert cm.rules_texts({"volumes": TIE_OR_NOT}, "es")["volumes"] == ""
+
+
 def test_report_sentence_split_and_text():
     assert split_sentences("Fue del 85 %. Índice estable. ¿Y ahora?", "es") == \
         ["Fue del 85 %.", "Índice estable.", "¿Y ahora?"]

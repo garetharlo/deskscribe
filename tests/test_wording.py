@@ -45,7 +45,7 @@ BY_NAME = {
                       "oldest"},
     "commentary_es.py": {"oldest"},
     "numcheck.py": {"w"},
-    "numcheck_es.py": {"w", "b[0]"},
+    "numcheck_es.py": {"oldest"},
     "report.py": {"NOT_PROVIDED", "label", "DRAFT_LINE['rules' if com.fallback else com.mode]", "b[0]",
                   "ELAPSED_NOTE", "h", "NO_NOTES", "commentary_mod.CLOUD_PRIVACY", "delivery.OTHER", "g",
                   "PLACEHOLDER", "title", "c['label']", "SOURCE_WORDS[source['resolution']]",
