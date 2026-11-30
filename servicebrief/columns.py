@@ -2,14 +2,17 @@
 
     python -m servicebrief.columns --export EXPORT.csv|EXPORT.xlsx --tool servicenow [--column-names de]
         --matches my_columns_servicenow.json --out tickets_common.csv [--names staff.txt] [--ask-again]
-        [--no-questions]
+        [--no-questions] [--sla-settings sla_client.toml ...]
 
 When the export does not fit the tool's map (renamed or custom columns, another date form, other values), it asks
 plain questions, one at a time, and saves the answers in the --matches file: next month the same file is used and
 nothing is asked again unless the export changed. It never guesses: an unanswered question stops the read.
 
 It writes the common ticket file (--out) and a names list for the leak check next to it (`<out>_names.txt`: the
-people's names found in the export, plus the --names list if given). Then make the reports with
+people's names found in the export, plus the --names list if given).
+
+--sla-settings (once per client): a client whose settings have [waiting_time] gets its waiting time read from the
+export into the common file. Without it no waiting time is read. Then make the reports with
 `python -m servicebrief.batch --tickets <out> --names <out>_names.txt ...`.
 """
 from __future__ import annotations
@@ -18,7 +21,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from servicebrief import leakcheck
+from servicebrief import leakcheck, sla_settings
 from servicebrief.readers import mapped, matching
 from servicebrief.readers.mapped import ReaderStop
 
@@ -55,7 +58,8 @@ def ask_all(qs: list[matching.Question], matches: dict, ask=input, say=print) ->
 
 def run(export: str | Path, tool: str, matches_path: str | Path, out: str | Path, column_names: str = "en",
         names: str | Path | None = None, ask_again: bool = False, interactive: bool = True,
-        ask=input, say=print) -> int:
+        ask=input, say=print, sla_files=()) -> int:
+    waiting = sla_settings.waiting_rules(sla_files)  # a broken settings file stops before any question
     map_name = tool + ("_de" if column_names == "de" else "")
     base = mapped.load_map(map_name)
     mp = Path(matches_path)
@@ -94,7 +98,8 @@ def run(export: str | Path, tool: str, matches_path: str | Path, out: str | Path
         backup = matching.save_matches(mp, matches)
         say(f"\nSaved your answers in {mp}" + (f" (the earlier file is kept as {backup.name})" if backup else "")
             + ". Next month the same file is used again.")
-    rows, _, found, notes = mapped.read(export, map_name, mapping=matching.effective(base, matches))
+    rows, _, found, notes = mapped.read(export, map_name, mapping=matching.effective(base, matches),
+                                        waiting=waiting)
     out = Path(out)
     mapped.write(rows, out, notes)
     all_names = set(found)
@@ -124,11 +129,13 @@ def main(argv=None, ask=input, say=print) -> int:
     ap.add_argument("--names", help="your staff names list, added to the names found in the export")
     ap.add_argument("--ask-again", action="store_true", help="ignore the saved matches and ask everything again")
     ap.add_argument("--no-questions", action="store_true", help="never ask: stop and list what does not fit")
+    ap.add_argument("--sla-settings", action="append", default=[],
+                    help="a client's SLA settings file; needed when it takes waiting time off (repeat per client)")
     a = ap.parse_args(argv)
     try:
         return run(a.export, a.tool, a.matches, a.out, a.column_names, a.names, a.ask_again,
-                   interactive=not a.no_questions, ask=ask, say=say)
-    except (ReaderStop, OSError) as e:
+                   interactive=not a.no_questions, ask=ask, say=say, sla_files=a.sla_settings)
+    except (ReaderStop, sla_settings.SettingsError, OSError) as e:
         say(f"Stopped: {e}")
         return 2
     except EOFError:

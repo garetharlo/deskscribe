@@ -4,7 +4,9 @@ A new ticket tool = a new map, not new code. The reader:
   - stops with a clear list when a required column is missing or a value is not in the map (it never guesses);
   - keeps person names and emails out of the common format, returning them only as the leak-check name list;
   - returns rows that break the common format as rejects with the reason (the caller must report them);
-  - returns notes for the report on anything worked out or not provided (e.g. "SLA flag worked out from target date").
+  - returns notes for the report on anything worked out or not provided (e.g. "SLA flag worked out from target date");
+  - for a client whose SLA settings ask for it (waiting=), reads the ticket's total waiting time from the column they
+    name, in the unit they declare, into the common format's optional waiting_seconds column.
 
 The export is a CSV file or an Excel .xlsx workbook (xlsx.py): both give the same table of text cells.
 
@@ -37,10 +39,12 @@ import io
 import json
 import re
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from servicebrief.readers import xlsx
-from servicebrief.ticket_format import COLUMNS, DATETIME_FORMAT, check_row
+from servicebrief.sla_settings import WaitingRule
+from servicebrief.ticket_format import COLUMNS, DATETIME_FORMAT, WAITING_COLUMN, check_row
 
 MAPS = Path(__file__).resolve().parent / "maps"
 FORMULA = re.compile(r"^=[A-Za-z][A-Za-z0-9.]*\(")  # '=SUM(A1:A3)': Excel formula text, not a value
@@ -108,6 +112,69 @@ def _is_whole(v: str) -> bool:
     return v.isascii() and v.isdigit()
 
 
+# The declared unit of a waiting-time column: how a text value must look, and the seconds in one of it.
+_WAITING_TEXT = {"seconds": r"[0-9]{1,9}", "minutes": r"[0-9]{1,9}(\.[0-9]+)?", "hours": r"[0-9]{1,9}(\.[0-9]+)?",
+                 "h:mm": r"([0-9]{1,9}):([0-5][0-9])", "h:mm:ss": r"([0-9]{1,9}):([0-5][0-9]):([0-5][0-9])"}
+_UNIT_SECONDS = {"seconds": 1, "minutes": 60, "hours": 3600}
+_WAITING_LOOKS = {"seconds": "a whole number of seconds, like 5400", "minutes": "minutes, like 90 or 90.5",
+                  "hours": "hours, like 2 or 1.5", "h:mm": "hours:minutes, like 30:15",
+                  "h:mm:ss": "hours:minutes:seconds, like 30:15:00"}
+
+
+def _whole_seconds(value: Decimal) -> int:
+    return int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def waiting_seconds(value: str, unit: str) -> int | None:
+    """One waiting-time cell in the declared unit, as whole seconds. None = blank (not known); 0 is a real value.
+    The unit is never detected. Raises ValueError (why, without the cell's content) for anything else."""
+    kind = getattr(value, "kind", "text")  # an Excel cell says more than its text (xlsx.Cell)
+    clock = unit in ("h:mm", "h:mm:ss")
+    if kind == "bad":
+        if value.duration is None:
+            raise ValueError(value.why)
+        if not clock:
+            raise ValueError(f"an Excel duration, but the unit is {unit}: make the cell a plain number of {unit}")
+        d = value.duration
+        if d < timedelta(0):
+            raise ValueError("a negative duration")
+        return _whole_seconds(d.days * 86400 + d.seconds + Decimal(d.microseconds) / 1_000_000)
+    if kind == "date":
+        raise ValueError("a date, not a waiting time")
+    if kind == "number":
+        if clock:
+            raise ValueError(f"a plain number, but the unit is {unit}: format the cell as a duration ([h]:mm) or text")
+        if value.styled:
+            raise ValueError("a number in a special format (%, a currency or words): make it a plain number")
+        number = Decimal(repr(value.number))
+        if number < 0:
+            raise ValueError("a negative number")
+        if number >= 10 ** 9 or (unit == "seconds" and number != int(number)):
+            raise ValueError(f"not {_WAITING_LOOKS[unit]}")
+        return _whole_seconds(number * _UNIT_SECONDS[unit])
+    text = value.strip()
+    if not text:
+        return None
+    m = re.fullmatch(_WAITING_TEXT[unit], text)
+    if not m:
+        raise ValueError(f"not {_WAITING_LOOKS[unit]}")
+    if clock:
+        return sum(int(part) * factor for part, factor in zip(m.groups(), (3600, 60, 1)))
+    return _whole_seconds(Decimal(text) * _UNIT_SECONDS[unit])
+
+
+def _waiting_stop(column: str, unit: str, found: list[tuple[int, str]], excel: bool, header: list[str]) -> str:
+    """found: [(line or Excel row number, why)]. The line numbers are listed; the cells' content never is."""
+    numbers = ", ".join(str(n) for n, _ in found[:50]) + (f" and {len(found) - 50} more" if len(found) > 50 else "")
+    text = (f"{len(found)} waiting time(s) in column '{column}' cannot be read as {_WAITING_LOOKS[unit]} (the unit "
+            f"set under [waiting_time] in the SLA settings): {'row(s)' if excel else 'line(s)'} {numbers}. Nothing "
+            f"is guessed.")
+    if excel:
+        i = header.index(column)
+        text += "".join(f"\nrow {n}, column '{column}' (cell {xlsx.cell_ref(i, n)}): {why}" for n, why in found[:5])
+    return text
+
+
 def read_excel(path: str | Path, name: str) -> tuple[list[str], list]:
     """The header and [(row number, cells)] of an .xlsx export; a ReaderStop in plain words otherwise."""
     try:
@@ -142,12 +209,15 @@ def excel_problems(header: list[str], rows: list, m: dict, with_client: bool = T
 
 
 def read(path: str | Path, tool: str, client: str | None = None, mapping: dict | None = None,
-         allow_rejects: bool = False):
+         allow_rejects: bool = False, waiting: dict[str, WaitingRule] | None = None):
     """Read one export. Returns (rows, rejects, names, notes).
 
     Raises ReaderStop on a missing column, an unknown value, a bad date, an unexpected time zone, a row with the
     wrong number of cells, a repeated column that is not a tag column, a file in the wrong encoding, or an Excel
     file or cell that cannot be read without guessing.
+    waiting: {client: its SLA settings' waiting-time rule} (sla_settings.waiting_rules). Each rule applies to that
+    client's rows only; then every row gets waiting_seconds (blank = not known). Stops when the named column is
+    missing or repeated for a client in the export, or a value is not in the declared unit.
     Rows that break the common format also stop the read unless allow_rejects=True; then they come back in
     `rejects` with the reason, and the caller must report every one of them.
     """
@@ -217,6 +287,10 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
     formulas: list[str] = []
     duplicates: list[str] = []
     seen_keys: dict[tuple[str, str], int] = {}
+    rules = {" ".join(c.split()): r for c, r in (waiting or {}).items()}
+    ruled = False  # a client in the export has a rule: the common file then gets the waiting_seconds column
+    no_column: dict[str, str] = {}  # client -> its column that is missing or repeated
+    bad_waiting: dict[tuple[str, str], list[tuple[int, str]]] = {}  # (column, unit) -> [(line, why)]
 
     for line, cells in numbered:
         if not any(c.strip() for c in cells):
@@ -235,6 +309,19 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
             src[tag_column] = tag_sep.join(v for v in multi.get(tag_column, []) if v)
         row = {c: "" for c in COLUMNS}
         row["client"] = " ".join((client if client is not None else src[m["client"]["column"]]).split())
+        rule = rules.get(row["client"])
+        if rule:
+            ruled = True
+            times = header.count(rule.column)
+            if times != 1:
+                no_column[row["client"]] = (f"'{rule.column}', which this export does not have" if not times else
+                                            f"'{rule.column}', which appears more than once in this export")
+            else:
+                try:  # the cell as read, before any tidying: an Excel cell keeps what it is
+                    seconds = waiting_seconds(cells[header.index(rule.column)], rule.unit)
+                    row[WAITING_COLUMN] = "" if seconds is None else str(seconds)
+                except ValueError as e:
+                    bad_waiting.setdefault((rule.column, rule.unit), []).append((line, str(e)))
         for target, col in m.get("columns", {}).items():
             row[target] = src[col]
         for target, spec in m.get("values", {}).items():
@@ -359,6 +446,11 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
     if duplicates:
         stops.append(f"{len(duplicates)} ticket number(s) appear more than once for the same client: "
                      f"{duplicates[:5]}. Export again without the repeated rows.")
+    for who, why in sorted(no_column.items()):
+        stops.append(f"the SLA settings for {who} take waiting time from the column {why}. Correct the column name "
+                     f"under [waiting_time] in the SLA settings, switch it off there, or export again with the column.")
+    for (column, unit), found in bad_waiting.items():
+        stops.append(_waiting_stop(column, unit, found, excel, header))
     if rejects and not allow_rejects:
         shown = "; ".join(f"{t}: {r}" for t, r in rejects[:5])
         stops.append(f"{len(rejects)} row(s) do not fit the common format: {shown}")
@@ -366,6 +458,11 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
         raise ReaderStop(f"{name} export {path} cannot be read safely:\n" + "\n".join(stops))
 
     notes = []
+    if ruled:
+        for r in rows:
+            r.setdefault(WAITING_COLUMN, "")
+        notes.append(f"{WAITING_COLUMN}: waiting time read from the column the client's SLA settings name, in the unit "
+                     f"set there; only for clients with that setting")
     if from_closed:
         used = "closed time" if not m.get("done_at") else "closed time (or the time they moved to done)"
         notes.append(f"resolved_at: {from_closed} resolved or closed ticket(s) had no resolved time; their {used} "
@@ -401,10 +498,11 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
 
 
 def write(rows: list[dict[str, str]], out_path: str | Path, notes: list[str] | None = None) -> None:
-    """The common ticket file. With notes: also <stem>_reader_notes.txt beside it, which the internal copy of the
+    """The common ticket file; with the waiting_seconds column only when the rows carry it. With notes: also <stem>_reader_notes.txt beside it, which the internal copy of the
     report shows (Step 17: what the reader worked out, e.g. "closed time used", must reach the report)."""
     with open(out_path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS)
+        columns = [*COLUMNS, WAITING_COLUMN] if any(WAITING_COLUMN in r for r in rows) else COLUMNS
+        w = csv.DictWriter(f, fieldnames=columns)
         w.writeheader()
         w.writerows(rows)
     side = notes_file(out_path)

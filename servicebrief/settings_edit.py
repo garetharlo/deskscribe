@@ -165,6 +165,9 @@ def sla_values(data: dict) -> dict:
                   f"{p}_resolve": _number(t.get("resolve_within_hours")), f"{p}_clock": str(t.get("clock", "")),
                   f"{p}_response_target": _percent(t.get("response_target")),
                   f"{p}_resolution_target": _percent(t.get("resolution_target"))})
+    waiting = _table(data, "waiting_time")
+    v["waiting_take_off"] = "1" if waiting.get("take_off") is True else ""
+    v.update({f"waiting_{k}": str(waiting.get(k, "")) for k in ("column", "unit", "measured_in")})
     v["holidays"] = "\n".join(
         f"{year}: " + ", ".join(str(d) for d in (days if isinstance(days, list) else [days]))
         for year, days in _table(data, "holidays").items())
@@ -266,7 +269,30 @@ def sla_data(values: dict, old: dict | None, client: str) -> dict:
             response_target=_share_typed(values[f"{p}_response_target"], f"{p}, target answered in time"),
             resolution_target=_share_typed(values[f"{p}_resolution_target"], f"{p}, target resolved in time"))
     data["holidays"] = _holidays_typed(values["holidays"])
+    _waiting_typed(values, data)
     return data
+
+
+def _waiting_typed(values: dict, data: dict) -> None:
+    """The [waiting_time] section. Unticked with the three boxes filled: kept, switched off. Unticked and all of them
+    empty: no section."""
+    on = bool(values["waiting_take_off"])
+    column, unit, basis = (values[f"waiting_{k}"] for k in ("column", "unit", "measured_in"))
+    old = data.get("waiting_time")
+    if not (on or column or unit or basis):
+        # a setting the form does not know stays, so the strict reader stops the save instead of dropping it
+        if isinstance(old, dict) and set(old) <= sla_settings.WAITING_KEYS:
+            del data["waiting_time"]
+        return
+    if not column:
+        raise Problem("Waiting time: type the column's name, as in the export, or leave all of this part empty.")
+    if unit not in sla_settings.WAITING_UNITS:
+        raise Problem("Waiting time: choose how the column is written.")
+    if basis not in sla_settings.WAITING_BASES:
+        raise Problem("Waiting time: choose what the column counts.")
+    if not isinstance(old, dict):
+        data["waiting_time"] = old = {}
+    old.update(take_off=on, column=column, unit=unit, measured_in=basis)
 
 
 def branding_data(values: dict, old: dict | None, client: str) -> dict:

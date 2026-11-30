@@ -22,6 +22,9 @@ is converted on disk and no formula is run.
   tool's export, a date column holding both real dates and text.
 - Old `.xls` files, password-protected files and very large files stop the read.
 - The hours file is CSV only.
+- A waiting-time column (see below) holds numbers in the declared unit, or text as in a CSV. An Excel duration
+  (a `[h]:mm` or `[h]:mm:ss` format) is converted only when the declared unit is `h:mm` or `h:mm:ss`. A time of day,
+  a plain number for `h:mm`, a duration for another unit, a date or a number in a special format stops the read.
 
 | Column | Required | Type | Meaning |
 |---|---|---|---|
@@ -44,6 +47,19 @@ is converted on disk and no formula is run.
 | `sla_response_met` | no | `true` / `false` | Response SLA, as the ticket tool recorded it, **final state**. |
 | `sla_resolution_met` | no | `true` / `false` | Resolution SLA, as the ticket tool recorded it, **final state**. |
 | `short_description` | no | text | Used only for grouping contact drivers. Never printed in a report. |
+| `waiting_seconds` | no (the column itself may be left out) | whole number >= 0 | Total time the ticket waited. Only ever the **last** column. Blank = not known; 0 = it did not wait. |
+
+## Waiting time
+
+The reader writes `waiting_seconds` only when a client's SLA settings ask for it (`[waiting_time]`); otherwise the file
+is as it always was. On the page this happens by itself. On the command line, give the settings to the reader:
+`python -m servicebrief.columns ... --sla-settings sla_client.toml` (repeat for more clients). Settings that take
+waiting time off, with a ticket file without this column, stop the report.
+
+How the named column must be written, by `unit`: `seconds` a whole number; `minutes` and `hours` a number, with a
+decimal point if it has decimals; `h:mm` and `h:mm:ss` hours (may be more than 24), then minutes and seconds 00-59.
+Values are rounded to whole seconds. Negative values, a decimal comma, thousands separators or text stop the read,
+with the line numbers.
 
 ## Rules
 

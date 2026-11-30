@@ -38,6 +38,9 @@ class Cell(str):
     kind = "text"
     why = ""          # for "bad": what is wrong with the cell
     unsure = False    # a number whose shown text may differ from what is stored
+    number = None     # for "number": the stored value
+    styled = False    # a number with a format that shows more than the number (%, a currency, words)
+    duration = None   # for a "bad" cell Excel holds as a duration ([h]:mm and the like): its timedelta
 
 
 class DateCell(Cell):
@@ -73,12 +76,15 @@ def _number(value, number_format: str) -> Cell:
     fmt = (number_format or "General").split(";")[0]
     fmt = re.sub(r"\[[^\]]*\]|_.|\*.", "", fmt)  # colours, locale tags and padding change nothing in the text
     unsure = not whole or abs(value) >= 10 ** 15  # Excel keeps 15 digits only
+    styled = False
     if fmt not in ("General", "@"):
         if whole and value >= 0 and re.fullmatch(r"00+", fmt):
             text = text.zfill(len(fmt))
         elif not PLAIN_NUMBER.fullmatch(fmt):
-            unsure = True
-    return _cell(text, "number", unsure=unsure)
+            unsure = styled = True
+    c = _cell(text, "number", unsure=unsure)
+    c.number, c.styled = value, styled
+    return c
 
 
 def _convert(data_cell, formula_cell) -> Cell:
@@ -96,7 +102,10 @@ def _convert(data_cell, formula_cell) -> Cell:
     if isinstance(value, date):
         return _date(datetime(value.year, value.month, value.day))
     if isinstance(value, (time, timedelta)):
-        return _cell("<time or duration>", "bad", "a time or duration (not text, and not a full date)")
+        c = _cell("<time or duration>", "bad", "a time or duration (not text, and not a full date)")
+        # openpyxl gives a timedelta only for a duration format; a clock-time format gives a time (not a duration)
+        c.duration = value if isinstance(value, timedelta) else None
+        return c
     if isinstance(value, (int, float)):
         return _number(value, data_cell.number_format)
     return _cell(CONTROL_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), str(value)))
@@ -200,12 +209,12 @@ def read_table(path: str | Path) -> tuple[list[str], list[tuple[int, list[Cell]]
     first, header = rows[0]
     for i, c in enumerate(header):
         if c.kind == "bad":
-            raise Unreadable(f"{p.name}: the column name in cell {_ref(i, first)} is {c.why}. Type the column's name "
+            raise Unreadable(f"{p.name}: the column name in cell {cell_ref(i, first)} is {c.why}. Type the column's name "
                              f"there, or export again.")
     return [str(c) for c in header], rows[1:]
 
 
-def _ref(i: int, row: int) -> str:
+def cell_ref(i: int, row: int) -> str:
     from openpyxl.utils import get_column_letter
 
     return f"{get_column_letter(i + 1)}{row}"
@@ -235,11 +244,11 @@ def cell_problems(header: list[str], rows, used: set[str], dates: set[str], text
                 why = ("a number that may not be what Excel shows (a special number format, decimals, or more than "
                        "15 digits); make the column text")
             if why:
-                found.append(f"row {n}, column '{name}' (cell {_ref(i, n)}): {why}")
+                found.append(f"row {n}, column '{name}' (cell {cell_ref(i, n)}): {why}")
     if mixed:
         for i, seen in sorted(kinds.items()):
             if len(seen) > 1:
-                found.append(f"row {seen['text']}, column '{header[i]}' (cell {_ref(i, seen['text'])}): text, while "
+                found.append(f"row {seen['text']}, column '{header[i]}' (cell {cell_ref(i, seen['text'])}): text, while "
                              f"other cells of this column are real Excel dates, so day and month may be swapped; "
                              f"export again straight from the ticket tool")
     return found

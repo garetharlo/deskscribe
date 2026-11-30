@@ -84,7 +84,7 @@ def _kind(e: Exception) -> str:
         return "leak hit"
     if isinstance(e, (figures.FigureMismatch, facts_mod.FactMismatch)):
         return "figure mismatch"
-    if isinstance(e, (sla_settings.SettingsError, figures.MissingHolidays)):
+    if isinstance(e, (sla_settings.SettingsError, figures.MissingHolidays, figures.WaitingNotRead)):
         return "SLA settings problem"
     if isinstance(e, pdf_mod.PdfError):
         return "PDF problem"

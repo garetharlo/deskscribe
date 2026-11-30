@@ -15,6 +15,8 @@ COLUMNS = [
     "reassignment_count", "reopen_count", "first_contact_resolution",
     "sla_response_met", "sla_resolution_met", "short_description",
 ]
+# Optional, and only ever the LAST column: the ticket's total waiting time in whole seconds (blank = not known).
+WAITING_COLUMN = "waiting_seconds"
 REQUIRED = {"ticket_id", "client", "type", "priority", "opened_at", "status"}
 TYPES = {"incident", "request", "change", "problem"}
 PRIORITIES = {"P1", "P2", "P3", "P4"}
@@ -55,6 +57,9 @@ def check_row(row: dict[str, str], line: int) -> list[str]:
         v = row.get(col) or ""
         if v and not (v.isdigit()):
             problems.append(f"{where}: '{col}' is '{v}', expected a whole number 0 or more")
+    v = row.get(WAITING_COLUMN) or ""
+    if v and not (v.isascii() and v.isdigit() and len(v) <= 15):
+        problems.append(f"{where}: '{WAITING_COLUMN}' is not a whole number of seconds (0 or more)")
     for col in BOOL_COLUMNS:
         v = row.get(col) or ""
         if v and v not in BOOLS:
@@ -84,8 +89,8 @@ def read_text(path: str | Path) -> tuple[str, list[int] | None]:
     header, rows = xlsx.read_table(path)
     names = [h.strip() for h in header]
     text = {"ticket_id", "client", "category", "subcategory", "assignment_group", "short_description"}
-    found = xlsx.cell_problems(names, rows, set(COLUMNS), set(DATETIME_COLUMNS), text, set(COUNT_COLUMNS),
-                               mixed=False)  # a text date must be YYYY-MM-DD here, so it cannot be misread
+    found = xlsx.cell_problems(names, rows, {*COLUMNS, WAITING_COLUMN}, set(DATETIME_COLUMNS), text,
+                               {*COUNT_COLUMNS, WAITING_COLUMN}, mixed=False)  # a text date must be YYYY-MM-DD here, so it cannot be misread
     if found:
         raise xlsx.Unreadable(xlsx.cell_stop(found))
     out = io.StringIO(newline="")
@@ -107,9 +112,9 @@ def check_file(path: str | Path) -> list[str]:
     problems: list[str] = []
     reader = csv.DictReader(io.StringIO(content, newline=""))
     header = reader.fieldnames or []
-    if header != COLUMNS:
+    if header not in (COLUMNS, [*COLUMNS, WAITING_COLUMN]):
         missing = [c for c in COLUMNS if c not in header]
-        extra = [c for c in header if c not in COLUMNS]
+        extra = [c for c in header if c not in COLUMNS and c != WAITING_COLUMN]
         problems.append(f"header does not match the format (missing {missing}, extra {extra}, "
                         f"or wrong order)")
         return problems

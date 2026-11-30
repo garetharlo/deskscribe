@@ -18,6 +18,41 @@ DE: dict[str, str] = {
         " Die SLA-Uhr läuft {parts}. Zeiten, in denen ein Ticket wartet (On Hold), werden nicht abgezogen."
     ),
     " and ": " und ",
+    # Waiting-time sentences (up to the next blank line): not checked by a native speaker.
+    " The SLA clock runs {parts}.": " Die SLA-Uhr läuft {parts}.",
+    "Waiting time recorded in the ticket export was taken off the resolution time for {priorities} (around the clock).": (
+        "Die im Ticket-Export erfasste Wartezeit wurde bei der Lösungszeit für {priorities} abgezogen (rund um die "
+        "Uhr)."
+    ),
+    "It was not taken off for {others}: a total waiting time cannot be placed inside or outside business hours.": (
+        "Für {others} wurde sie nicht abgezogen: Eine gesamte Wartezeit lässt sich nicht innerhalb oder ausserhalb "
+        "der Geschäftszeiten einordnen."
+    ),
+    "Waiting time in business hours, as recorded in the ticket export, was taken off the resolution time for {priorities}. This assumes the export counts the same business hours and public holidays as above.": (
+        "Die im Ticket-Export erfasste Wartezeit innerhalb der Geschäftszeiten wurde bei der Lösungszeit für "
+        "{priorities} abgezogen. Dies setzt voraus, dass der Export dieselben Geschäftszeiten und Feiertage zählt "
+        "wie oben."
+    ),
+    "It was not taken off for {others}, which run around the clock.": (
+        "Für {others} (rund um die Uhr) wurde sie nicht abgezogen."
+    ),
+    "Waiting time was not taken off: its time basis does not match the clock of any priority.": (
+        "Es wurde keine Wartezeit abgezogen: Ihre Zeitbasis passt zu keiner SLA-Uhr der Prioritäten."
+    ),
+    "Waiting time is never taken off response times.": "Bei Reaktionszeiten wird nie Wartezeit abgezogen.",
+    "Resolved tickets: {total}. Waiting value used: {used}. No value, judged on the full time: {blank}. Value longer than the ticket's own time, judged on the full time: {bad}. Priority not adjusted: {other}.": (
+        "Gelöste Tickets: {total}. Wartezeit berücksichtigt: {used}. Ohne Angabe, mit der vollen Zeit beurteilt: "
+        "{blank}. Angabe länger als die Zeit des Tickets, mit der vollen Zeit beurteilt: {bad}. Priorität nicht "
+        "angepasst: {other}."
+    ),
+    "Resolution SLA results come from the ticket tool; DeskScribe took no waiting time off them.": (
+        "Die Ergebnisse zum Lösungs-SLA stammen aus dem Ticket-Tool; DeskScribe hat davon keine Wartezeit abgezogen."
+    ),
+    "Not all months shown were worked out with the same waiting-time method; compare them with care.": (
+        "Nicht alle gezeigten Monate wurden mit derselben Methode zur Wartezeit berechnet; vergleichen Sie sie mit "
+        "Vorsicht."
+    ),
+
     " pts": " %-Punkte",
     "(a file)": "(eine Datei)",
     "(no figures)": "(keine Zahlen)",

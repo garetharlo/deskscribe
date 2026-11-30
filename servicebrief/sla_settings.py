@@ -14,9 +14,15 @@ When the ticket export has no "SLA met" column for a client (the column is blank
 works the flags out from the ticket times and these settings, two independent ways (figures.py). When the export does
 have the flags, the tool's own flags are used and the time targets here only document the contract.
 
-Known limits: time a ticket spent on hold or waiting for the customer is not taken off (the common ticket format has no
-hold times); where a ticket tool pauses its SLA clock, its own flags are more exact than the worked-out ones. Ticket
-times are local wall-clock times, so an around-the-clock time over a summer-time change is one hour off (the same in
+Waiting time ([waiting_time], off unless chosen): when the export has, for each ticket, the TOTAL time it waited (for
+the customer, on hold) in a column you name, that total can be taken off the resolution time. Nothing is derived from
+statuses or update counts, no column name is assumed, and the unit is declared, never detected. A total cannot be placed
+inside or outside business hours, so it is only taken off priorities whose clock matches what the column counts.
+
+Known limits: without that column, time a ticket spent on hold or waiting for the customer is not taken off; response
+times never have it taken off; where a ticket tool pauses its SLA clock, its own flags are more exact than the
+worked-out ones, and they are used as they are. DeskScribe cannot check that the export counts waiting time the way the
+settings say. Ticket times are local wall-clock times, so an around-the-clock time over a summer-time change is one hour off (the same in
 both paths, and the same as every other elapsed time in the engine).
 """
 from __future__ import annotations
@@ -37,6 +43,9 @@ _TOP_KEYS = {"client", "business_hours", "overall", "priority", "holidays"}
 _HOURS_KEYS = {"days", "start", "end"}
 _OVERALL_KEYS = {"resolution_target", "response_target"}
 _PRIORITY_KEYS = {"respond_within_hours", "resolve_within_hours", "clock", "resolution_target", "response_target"}
+WAITING_KEYS = {"take_off", "column", "unit", "measured_in"}
+WAITING_UNITS = ("seconds", "minutes", "hours", "h:mm", "h:mm:ss")
+WAITING_BASES = ("calendar", "business")  # what the export's waiting total counts
 
 
 class SettingsError(ValueError):
@@ -53,6 +62,13 @@ class PriorityRule:
 
 
 @dataclass(frozen=True)
+class WaitingRule:
+    column: str                      # the export's own column name, exactly as in its header
+    unit: str                        # one of WAITING_UNITS
+    measured_in: str                 # "calendar" or "business"
+
+
+@dataclass(frozen=True)
 class SlaSettings:
     client: str
     workdays: tuple[int, ...]        # 0 = Monday ... 6 = Sunday
@@ -63,6 +79,7 @@ class SlaSettings:
     priorities: dict[str, PriorityRule]
     resolution_target: float | None  # overall targets (summary and the SLA trend chart)
     response_target: float | None
+    waiting: WaitingRule | None = None  # take the export's waiting total off resolution times, or not (None)
 
     def uses_business_clock(self) -> bool:
         return any(r.clock == "business" for r in self.priorities.values())
@@ -89,10 +106,11 @@ def _clock_text(seconds: int) -> str:
 # ----------------------------------------------------------------------------------------------------------------
 # Reading
 
-def _unknown(table: dict, allowed: set[str], where: str) -> None:
-    extra = sorted(set(table) - allowed)
+def _unknown(table: dict, allowed: set[str], where: str, optional: set[str] = frozenset()) -> None:
+    extra = sorted(set(table) - allowed - optional)
     if extra:
-        raise SettingsError(f"{where}: unknown setting(s) {', '.join(extra)} (allowed: {', '.join(sorted(allowed))})")
+        raise SettingsError(f"{where}: unknown setting(s) {', '.join(extra)} (allowed: "
+                            f"{', '.join(sorted(allowed | optional))})")
     missing = sorted(allowed - set(table))
     if missing:
         raise SettingsError(f"{where}: missing setting(s) {', '.join(missing)}")
@@ -135,8 +153,26 @@ def _hours(value, where: str) -> int:
     return seconds
 
 
+def _waiting(data: dict) -> WaitingRule | None:
+    if "waiting_time" not in data:
+        return None
+    w = data["waiting_time"]
+    if not isinstance(w, dict):
+        raise SettingsError("[waiting_time] must be a section")
+    _unknown(w, WAITING_KEYS, "[waiting_time]")
+    if not isinstance(w["take_off"], bool):
+        raise SettingsError(f"[waiting_time] take_off: {w['take_off']!r} must be true or false (without quotes)")
+    if not isinstance(w["column"], str) or not w["column"].strip():
+        raise SettingsError("[waiting_time] column: write the export's column name, exactly as in its first line")
+    if w["unit"] not in WAITING_UNITS:
+        raise SettingsError(f"[waiting_time] unit: {w['unit']!r} must be one of {', '.join(WAITING_UNITS)}")
+    if w["measured_in"] not in WAITING_BASES:
+        raise SettingsError(f"[waiting_time] measured_in: {w['measured_in']!r} must be \"calendar\" or \"business\"")
+    return WaitingRule(w["column"].strip(), w["unit"], w["measured_in"]) if w["take_off"] else None
+
+
 def parse_settings(data: dict, client: str) -> SlaSettings:
-    _unknown(data, _TOP_KEYS, "settings")
+    _unknown(data, _TOP_KEYS, "settings", optional={"waiting_time"})
     if not isinstance(data["client"], str) or data["client"].strip() != client.strip():
         raise SettingsError(f"the settings are for client {data['client']!r}, not {client!r}: "
                             "is this another client's file?")
@@ -221,6 +257,7 @@ def parse_settings(data: dict, client: str) -> SlaSettings:
         priorities=rules,
         resolution_target=_target(ov["resolution_target"], "[overall] resolution_target"),
         response_target=_target(ov["response_target"], "[overall] response_target"),
+        waiting=_waiting(data),
     )
 
 
@@ -236,6 +273,29 @@ def read_settings(path: str | Path, client: str) -> SlaSettings:
         return parse_settings(data, client)
     except SettingsError as e:
         raise SettingsError(f"{path.name}: {e}") from None
+
+
+def waiting_rules(paths) -> dict[str, WaitingRule]:
+    """{client: waiting-time rule} from SLA settings files, for the export reader (mapped.read). Each file is read
+    with the strict reader and speaks for the client it names. Clients with the setting off are not listed."""
+    out: dict[str, WaitingRule] = {}
+    seen: set[str] = set()
+    for path in map(Path, paths):
+        try:
+            with open(path, "rb") as f:
+                client = tomllib.load(f).get("client")
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+            raise SettingsError(f"{path.name} is not a valid settings file: {e}") from None
+        if not isinstance(client, str) or not client.strip():
+            raise SettingsError(f'{path.name} has no client = "..." line')
+        settings = read_settings(path, client)
+        name = " ".join(client.split())
+        if name in seen:
+            raise SettingsError(f"two SLA settings files are for {name!r}: give one per client")
+        seen.add(name)
+        if settings.waiting is not None:
+            out[name] = settings.waiting
+    return out
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -284,6 +344,18 @@ resolve_within_hours = 40
 clock = "business"
 response_target = "none"
 resolution_target = "none"
+
+# Waiting time (off unless chosen). Only if your export has, for each ticket, the TOTAL time it waited for the customer
+# or was on hold. To switch it on, remove the # in front of the five lines below and fill them in.
+#   column      the column's name, exactly as in the export's first line
+#   unit        how it is written: "seconds", "minutes", "hours", "h:mm" or "h:mm:ss"
+#   measured_in what it counts: "calendar" (all hours) or "business" (only the business hours and holidays here)
+# It is taken off resolution times only (never response times), and only for priorities whose clock matches.
+# [waiting_time]
+# take_off = true
+# column = "On hold minutes"
+# unit = "minutes"
+# measured_in = "calendar"
 
 # Public holidays: one line per year. Business-hours clocks stop on these days. A year that is not listed stops
 # the run (so a missing list is never read as "no holidays"); write 2027 = [] for a year with none.

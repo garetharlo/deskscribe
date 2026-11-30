@@ -87,6 +87,11 @@ prints the output path. Chart pictures go to a folder `<out stem>_charts` next t
   own flags, or worked out from the ticket times and the settings, with the clock used), and, when settings are
   given, a table "SLA targets" (respond within, resolve within, clock, response and resolution target per
   priority, plus the overall targets).
+- With `[waiting_time]` on, "Time on hold is not taken off" is replaced by sentences saying for which priorities
+  waiting time was taken off, on which basis, and how many tickets had a value, had none, had one longer than their own
+  time or were not adjusted; with the tool's own flags, that nothing was taken off them. The export's column name is
+  never printed. A further sentence appears when the months shown used different waiting-time methods. The German of
+  these sentences has not been checked by a native speaker.
 - The SLA trend chart's target line is the overall resolution target; the SLA by priority chart marks each
   priority's resolution target and draws bars below target in vermillion with "below" on the label.
 

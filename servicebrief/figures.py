@@ -44,6 +44,15 @@ class InvalidTickets(Exception):
     """The ticket file does not follow the common format."""
 
 
+class WaitingNotRead(ValueError):
+    """The SLA settings take waiting time off, but the common ticket file was made without it."""
+
+
+WAITING_NOT_READ = ("the SLA settings take waiting time off, but this ticket file has no waiting_seconds column: read "
+                    "the export again with the SLA settings (on the page, or python -m servicebrief.columns "
+                    "--sla-settings)")
+
+
 class MissingHolidays(ValueError):
     """A business-hours SLA must be worked out over a year the settings list no public holidays for."""
 
@@ -140,8 +149,11 @@ def _sla_source_a(live: pd.DataFrame, column: str, sla: SlaSettings | None) -> s
     return "none" if sla is None else "calculated"
 
 
-def _calculated_flags_a(frame: pd.DataFrame, done_col: str, kind: str, sla: SlaSettings) -> pd.Series:
-    """'true'/'false' from the times and settings; '' where the done time is blank."""
+def _calculated_flags_a(frame: pd.DataFrame, done_col: str, kind: str, sla: SlaSettings,
+                        counts: dict | None = None) -> pd.Series:
+    """'true'/'false' from the times and settings; '' where the done time is blank.
+    counts (resolution only, waiting time on): the waiting total is taken off where it applies, and each ticket is
+    counted into used / no_value / not_usable / other_clock."""
     flags = pd.Series("", index=frame.index, dtype=object)
     has = frame[done_col].notna()
     if not has.any():
@@ -155,6 +167,15 @@ def _calculated_flags_a(frame: pd.DataFrame, done_col: str, kind: str, sla: SlaS
     if business.any():
         _holiday_stop(sla, int(f.loc[business, "opened_at"].dt.year.min()), int(f.loc[business, done_col].dt.year.max()))
     elapsed = np.where(business, _business_seconds_a(t0, t1, sla), t1 - t0)
+    if counts is not None:
+        raw = f["waiting_seconds"].fillna("")
+        blank = (raw == "").to_numpy()
+        wait = raw.where(raw != "", "0").astype(np.int64).to_numpy()
+        fits = business if sla.waiting.measured_in == "business" else ~business  # the clock matches what it counts
+        used = fits & ~blank & (wait <= elapsed)
+        counts.update(used=int(used.sum()), no_value=int((fits & blank).sum()),
+                      not_usable=int((fits & ~blank & (wait > elapsed)).sum()), other_clock=int((~fits).sum()))
+        elapsed = elapsed - np.where(used, wait, 0)
     flags.loc[has] = np.where(elapsed <= limit, "true", "false")
     return flags
 
@@ -168,10 +189,19 @@ def _figures_a(df: pd.DataFrame, client: str, start: datetime, end: datetime, pr
     resolved = live[(live["resolved_at"] >= start) & (live["resolved_at"] < end)]
     source = {"resolution": _sla_source_a(live, "sla_resolution_met", sla),
               "response": _sla_source_a(live, "sla_response_met", sla)}
+    waiting = None
+    if sla is not None and sla.waiting is not None:
+        state = {"calculated": "applied", "tool": "tool_flags", "none": "no_source"}[source["resolution"]]
+        waiting = {"state": state, "basis": sla.waiting.measured_in, "used": 0, "no_value": 0, "not_usable": 0,
+                   "other_clock": 0}
+        if state == "applied" and "waiting_seconds" not in df.columns:
+            raise WaitingNotRead(WAITING_NOT_READ)
     if "calculated" in source.values():
         resolved = resolved.copy()
         if source["resolution"] == "calculated":
-            resolved["sla_resolution_met"] = _calculated_flags_a(resolved, "resolved_at", "resolution", sla)
+            resolved["sla_resolution_met"] = _calculated_flags_a(
+                resolved, "resolved_at", "resolution", sla,
+                counts=waiting if waiting and waiting["state"] == "applied" else None)
         if source["response"] == "calculated":
             resolved["sla_response_met"] = _calculated_flags_a(resolved, "first_response_at", "response", sla)
 
@@ -186,6 +216,8 @@ def _figures_a(df: pd.DataFrame, client: str, start: datetime, end: datetime, pr
         "cancelled": int(((cancelled["opened_at"] >= start) & (cancelled["opened_at"] < end)).sum()),
         "backlog_end": int(len(backlog)),
     }
+    if waiting:
+        out["sla_waiting"] = waiting
     if prev_start is not None:
         out["backlog_start"] = int(len(backlog_at(start)))
     age_days = (end - backlog["opened_at"]).dt.total_seconds() / 86400
@@ -282,6 +314,26 @@ def _flag_b(t0: datetime, t1: datetime | None, limit: int, clock: str, sla: SlaS
     return "true" if elapsed <= limit else "false"
 
 
+def _waiting_flag_b(t0: datetime, t1: datetime, value: str, rule, sla: SlaSettings) -> tuple[str, str]:
+    """One ticket's resolution flag with its waiting total: (what happened to the value, 'true'/'false')."""
+    if rule.clock == "business":
+        elapsed = _business_seconds_b(t0, t1, sla)
+        matches = sla.waiting.measured_in == "business"
+    else:
+        elapsed = int((t1 - t0).total_seconds())
+        matches = sla.waiting.measured_in == "calendar"
+    taken = 0
+    if not matches:
+        why = "other_clock"  # a total cannot be placed in this priority's hours: never converted or apportioned
+    elif value == "":
+        why = "no_value"
+    elif int(value) > elapsed:
+        why = "not_usable"  # longer than the ticket itself: judged on the full time, never cut to fit
+    else:
+        why, taken = "used", int(value)
+    return why, "true" if elapsed - taken <= rule.resolution_seconds else "false"
+
+
 def _figures_b(rows: list[dict[str, str]], client: str, start: datetime, end: datetime,
                prev_start: datetime | None, sla: SlaSettings | None = None) -> dict:
     tool_res = tool_resp = False
@@ -291,6 +343,16 @@ def _figures_b(rows: list[dict[str, str]], client: str, start: datetime, end: da
             tool_resp = tool_resp or r["sla_response_met"] != ""
     source = {"resolution": "tool" if tool_res else ("none" if sla is None else "calculated"),
               "response": "tool" if tool_resp else ("none" if sla is None else "calculated")}
+    waiting = None
+    if sla is not None and sla.waiting is not None:
+        if source["resolution"] == "calculated":
+            if any("waiting_seconds" not in r for r in rows):
+                raise WaitingNotRead(WAITING_NOT_READ)
+            state = "applied"
+        else:
+            state = "tool_flags" if source["resolution"] == "tool" else "no_source"
+        waiting = {"state": state, "basis": sla.waiting.measured_in, "used": 0, "no_value": 0, "not_usable": 0,
+                   "other_clock": 0}
     if "calculated" in source.values():
         first_year = last_year = None
         for r in rows:
@@ -327,6 +389,8 @@ def _figures_b(rows: list[dict[str, str]], client: str, start: datetime, end: da
             rate["num"] += int(value) >= 1
 
     out: dict = {"sla_source": source, "opened": 0, "resolved": 0, "cancelled": 0, "backlog_end": 0}
+    if waiting:
+        out["sla_waiting"] = waiting
     if prev_start is not None:
         out["backlog_start"] = 0
     out["backlog_ageing"] = {name: 0 for name, _, _ in AGEING_BUCKETS}
@@ -378,7 +442,13 @@ def _figures_b(rows: list[dict[str, str]], client: str, start: datetime, end: da
                 r = dict(r)
                 rule = sla.priorities[r["priority"]]
                 if source["resolution"] == "calculated":
-                    r["sla_resolution_met"] = _flag_b(opened_at, resolved_at, rule.resolution_seconds, rule.clock, sla)
+                    if waiting and waiting["state"] == "applied":
+                        why, met = _waiting_flag_b(opened_at, resolved_at, r["waiting_seconds"] or "", rule, sla)
+                        waiting[why] += 1
+                        r["sla_resolution_met"] = met
+                    else:
+                        r["sla_resolution_met"] = _flag_b(opened_at, resolved_at, rule.resolution_seconds, rule.clock,
+                                                          sla)
                 if source["response"] == "calculated":
                     r["sla_response_met"] = _flag_b(opened_at, _dt(r["first_response_at"]), rule.response_seconds,
                                                     rule.clock, sla)
@@ -478,6 +548,11 @@ def _self_checks(f: dict, label: str) -> list[str]:
         r = f[name]
         if r["den"] + r["blank"] != f["resolved"]:
             problems.append(f"{label}: {name} known + blank != resolved")
+    w = f.get("sla_waiting")
+    if w:
+        counted = w["used"] + w["no_value"] + w["not_usable"] + w["other_clock"]
+        if counted != (f["resolved"] if w["state"] == "applied" else 0):
+            problems.append(f"{label}: waiting time counts do not add up to resolved")
     ce = f.get("category_effort", {})
     if {k: v["tickets"] for k, v in ce.items()} != f["resolved_by_category"]:
         problems.append(f"{label}: tickets per category in 'where the hours go' do not match resolved by category")

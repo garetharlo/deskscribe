@@ -45,8 +45,20 @@ Cancelled tickets are left out of everything except the cancelled count.
   A business-hours ticket spanning a year the settings list no holidays for stops the run (a missing list is never
   read as "no holidays"). If the export has some flags for the client, the tool's flags are used as they are and
   blanks stay blanks (flags are never mixed). Without settings and without flags the SLA is "not provided".
-  The report says which source was used. Known limits: time on hold is not taken off (the format has no hold
-  times); times are local wall-clock times, so an elapsed time across a summer-time change is one hour off.
+  The report says which source was used. Known limits: time on hold is not taken off unless the waiting-time
+  setting below is on; times are local wall-clock times, so an elapsed time across a summer-time change is one hour
+  off.
+- **Waiting time (off unless chosen).** `[waiting_time]` in the client's SLA settings (`take_off`, `column`, `unit`:
+  seconds, minutes, hours, h:mm or h:mm:ss, `measured_in`: calendar or business) names a column of the export that
+  holds each ticket's **total** waiting time. It is never derived from statuses, update counts or SLA clocks, and the
+  unit is never detected. Only worked-out **resolution** flags change: **met = elapsed on the priority's clock minus
+  waiting <= target**. A total cannot be placed inside or outside business hours, so a `calendar` total is taken off
+  `24x7` priorities only and a `business` total off `business` priorities only (your word that the export counts the
+  same hours and holidays; the tool cannot check it). Each ticket resolved in the month is counted once, in this
+  order: priority not adjusted (other clock); no value (blank, judged on the full time); not usable (waiting longer
+  than the elapsed time, judged on the full time, never cut to fit); used (including 0). The counts must add up to the
+  resolved tickets; both calculation paths work them out on their own. Response flags, flags from the ticket tool,
+  resolution (cycle) time and every hours figure are unchanged.
 - **Targets.** The share targets (overall and per priority, resolution and response) come from the client's SLA
   settings file; they are used only by the risk rules and the target marks on the SLA charts.
 
@@ -106,6 +118,8 @@ parts add up to the whole and stops (FigureMismatch) if not. All for tickets **r
 - **Month history (Step 9):** each month's finished figures are kept per client (`servicebrief/history.py`). With a
   history, earlier months are taken only from it, as they were reported; they are never worked out again from a
   later month-end export (that export holds the month's open tickets, not the full picture of earlier months).
+  Switching the waiting-time setting on or off for a stored month is a different figure: it stops until
+  `--replace-month`. The report says when the months shown used different waiting-time methods.
   Year totals: opened and resolved added over the months with figures; SLA rates from the summed counts (not an
   average of percentages); worked out two ways (from the headline figures and from the figures by priority).
   Open tickets at one month's end must equal the next month's start; any difference is listed, never hidden.

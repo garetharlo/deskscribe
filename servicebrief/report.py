@@ -496,7 +496,11 @@ def build_report(tickets_csv, client, month, out_path, hours_csv=None, sla_setti
 
     # 3. Service levels
     d.heading(tr("Service levels", lang))
-    d.text(sla_source_text(cur["sla_source"], sla, lang))
+    d.text(sla_source_text(cur["sla_source"], sla, lang, cur.get("sla_waiting")))
+    # a month with no SLA figure at all says nothing about the method
+    if len({waiting_method(s) for s in series if s and s["sla_source"]["resolution"] != "none"}) > 1:
+        d.text(tr("Not all months shown were worked out with the same waiting-time method; compare them with care.",
+                  lang))
     p = charts.sla_trend(months, [rate_value(s["sla_resolution"]) if s else None for s in series],
                          sla.resolution_target if sla else None, work / "sla_trend.png", **ckw)
     d.picture(Path(p), tr("Resolution SLA met per month", lang))
@@ -780,7 +784,52 @@ def duration_text(seconds: int, lang: str = "en") -> str:
     return f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
-def sla_source_text(source: dict, sla, lang: str = "en") -> str:
+def waiting_method(figs: dict) -> str | None:
+    """How a month treated waiting time: the basis it was taken off on, or None (nothing taken off)."""
+    w = figs.get("sla_waiting")
+    return w["basis"] if w and w["state"] == "applied" else None
+
+
+def waiting_text(waiting: dict, source: dict, sla, lang: str = "en") -> list[str]:
+    """The sentences on waiting time (only when the client's SLA settings switch it on). The export's column name is
+    never printed."""
+    never = []
+    if source["response"] == "calculated":
+        never.append(tr("Waiting time is never taken off response times.", lang))
+    if waiting["state"] == "tool_flags":
+        return never + [tr("Resolution SLA results come from the ticket tool; DeskScribe took no waiting time off "
+                           "them.", lang)]
+    if waiting["state"] != "applied":
+        return never
+    clock = "business" if waiting["basis"] == "business" else "24x7"
+    taken = ", ".join(p for p, r in sla.priorities.items() if r.clock == clock)
+    others = ", ".join(p for p, r in sla.priorities.items() if r.clock != clock)
+    out = []
+    if not taken:
+        out.append(tr("Waiting time was not taken off: its time basis does not match the clock of any priority.", lang))
+    elif waiting["basis"] == "calendar":
+        out.append(tr("Waiting time recorded in the ticket export was taken off the resolution time for {priorities} "
+                      "(around the clock).", lang).format(priorities=taken))
+        if others:
+            out.append(tr("It was not taken off for {others}: a total waiting time cannot be placed inside or outside "
+                          "business hours.", lang).format(others=others))
+    else:
+        out.append(tr("Waiting time in business hours, as recorded in the ticket export, was taken off the resolution "
+                      "time for {priorities}. This assumes the export counts the same business hours and public "
+                      "holidays as above.", lang).format(priorities=taken))
+        if others:
+            out.append(tr("It was not taken off for {others}, which run around the clock.", lang).format(others=others))
+    out += never
+    n = lambda v: num(f"{v:,}", lang)  # noqa: E731
+    total = sum(waiting[k] for k in ("used", "no_value", "not_usable", "other_clock"))  # = resolved (self-checked)
+    out.append(tr("Resolved tickets: {total}. Waiting value used: {used}. No value, judged on the full time: {blank}. "
+                  "Value longer than the ticket's own time, judged on the full time: {bad}. Priority not adjusted: "
+                  "{other}.", lang).format(total=n(total), used=n(waiting["used"]), blank=n(waiting["no_value"]),
+                                           bad=n(waiting["not_usable"]), other=n(waiting["other_clock"])))
+    return out
+
+
+def sla_source_text(source: dict, sla, lang: str = "en", waiting: dict | None = None) -> str:
     """Where the SLA figures come from, in plain words (and, when worked out, which clock was used)."""
     if source["resolution"] == source["response"]:
         text = tr("Resolution and response SLA met: {source}.", lang).format(
@@ -798,8 +847,11 @@ def sla_source_text(source: dict, sla, lang: str = "en") -> str:
                 hours=sla.hours_in_words(lang), priorities=", ".join(business)))
         if allday:
             parts.append(tr("around the clock for {priorities}", lang).format(priorities=", ".join(allday)))
-        text += tr(" The SLA clock runs {parts}. Time on hold is not taken off.", lang).format(
-            parts=tr(" and ", lang).join(parts))
+        clock_words = (tr(" The SLA clock runs {parts}.", lang) if waiting else
+                       tr(" The SLA clock runs {parts}. Time on hold is not taken off.", lang))
+        text += clock_words.format(parts=tr(" and ", lang).join(parts))
+    if waiting:
+        text = " ".join([text, *waiting_text(waiting, source, sla, lang)])
     return text
 
 

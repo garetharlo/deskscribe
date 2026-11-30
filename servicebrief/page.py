@@ -279,9 +279,10 @@ def _finish_check(run: Path) -> None:
     else:
         map_name = state["map_name"]
         matches = state["matches"]
+        waiting = _waiting_rules(state)  # before the read: a client's settings may name a column to read
         try:
             rows, rejects, reader_names, reader_notes = mapped.read(
-                export_path, map_name,
+                export_path, map_name, waiting=waiting,
                 mapping=matching.effective(mapped.load_map(map_name), matches))  # never allow_rejects
         except ReaderStop as e:
             raise Stop(_reader_stop_words(export_path, tool, export_lang, str(e))) from e
@@ -318,6 +319,26 @@ def _finish_check(run: Path) -> None:
     state["remember_said"] = said
     state.pop("questions", None)
     write_state(run, state)
+
+
+def _waiting_rules(state: dict) -> dict[str, sla_settings.WaitingRule]:
+    """{client: waiting-time rule} of this run's SLA settings: the uploaded files, else the remembered ones. A file
+    that cannot be used gives no rule here; it stops, or shows as that client's problem, where it always did."""
+    store = Path(state["store"])
+    uploaded, bad = batch._sla_files(state["dirs"].get("sla"))
+    found = {client: paths[0] for client, paths in uploaded.items() if len(paths) == 1}
+    if not bad:  # an unreadable upload may be meant to replace a remembered file: never use the old one instead
+        for x in remember_mod.entries(store):
+            name = " ".join((x["client"] or "").split())
+            if x["kind"] == "sla" and name not in uploaded:
+                found[name] = remember_mod.path_of(store, "sla", x["client"])
+    out: dict[str, sla_settings.WaitingRule] = {}
+    for path in found.values():
+        try:
+            out.update(sla_settings.waiting_rules([path]))
+        except (sla_settings.SettingsError, OSError):
+            continue
+    return out
 
 
 def _what(kind: str, client: str | None) -> str:
@@ -845,6 +866,10 @@ team called "Berger"). Each word you add here is not treated as a name.</div></d
 
 KIND_TITLES = {"sla": "SLA settings", "branding": "Branding"}
 CLOCK_WORDS = (("business", "Business hours"), ("24x7", "Around the clock"))
+UNIT_WORDS = (("seconds", "Seconds (a whole number)"), ("minutes", "Minutes (for example 90 or 90.5)"),
+              ("hours", "Hours (for example 1.5)"), ("h:mm", "Hours:minutes (for example 30:15)"),
+              ("h:mm:ss", "Hours:minutes:seconds"))
+BASIS_WORDS = (("calendar", "All hours, nights and weekends too"), ("business", "Business hours only"))
 TEMPLATE_WORDS = (("standard", "Standard"), ("compact", "Compact (narrow margins, small text)"))
 
 
@@ -882,6 +907,19 @@ def _sla_form(v: dict) -> str:
                  f'<td><select name={p}_clock aria-label="{p}: clock">{_options(clocks, v[f"{p}_clock"])}</select></td>'
                  f'{_cell(f"{p}_response_target", v, f"{p}: target answered in time, percent")}'
                  f'{_cell(f"{p}_resolution_target", v, f"{p}: target resolved in time, percent")}</tr>')
+    def chosen(name: str, pairs) -> str:
+        if v[name] not in dict(pairs):
+            pairs = (("", "(choose)"),) + pairs
+        return _options(pairs, v[name])
+
+    waiting = f"""<div class="card"><h2><span class="num">5</span>Waiting time</h2>
+<p class="note" style="margin-top:0">Off unless ticked. Only if the ticket export has, for each ticket, the total time it waited for the customer or was on hold.</p>
+<div class="choices"><label><input type=checkbox name=waiting_take_off value=1{" checked" if v["waiting_take_off"] else ""}>Take waiting time off resolution times</label></div>
+{_box("waiting_column", v, "Column name, exactly as in the first line of the export")}
+<div class="row" style="margin-top:14px">
+<div class="field"><label>How the column is written <select name=waiting_unit>{chosen("waiting_unit", UNIT_WORDS)}</select></label></div>
+<div class="field"><label>What the column counts <select name=waiting_measured_in>{chosen("waiting_measured_in", BASIS_WORDS)}</select></label></div></div>
+<p class="note">Never taken off response times. The ticket tool's own met or not met results are used as they are. A total in all hours is taken off around-the-clock priorities only. A total in business hours is taken off business-hours priorities only: choose it only if the ticket tool counts the same hours and holidays as above.</p></div>"""
     return f"""<div class="card"><h2><span class="num">1</span>Business hours</h2>
 <div class="field" style="margin-top:0" role="group" aria-labelledby="lab-days"><span class="lab" id="lab-days">Working days</span><div class="choices">{days}</div></div>
 <div class="row" style="margin-top:14px">{_box("start", v, "Day starts (for example 08:00)")}{_box("end", v, "Day ends (for example 18:00)")}</div></div>
@@ -893,7 +931,8 @@ def _sla_form(v: dict) -> str:
 <p class="note">Used for the summary and the trend chart. An empty box means not checked.</p></div>
 <div class="card"><h2><span class="num">4</span>Public holidays</h2>
 <div class="field" style="margin-top:0"><label>One line for each year <textarea name=holidays rows=4 placeholder="2026: 2026-01-01, 2026-12-25">{e(v["holidays"])}</textarea></label>
-<div class="hint">Dates as year-month-day. Business-hours clocks stop on these days. Every year you report on needs its line, or the report stops: for a year with no holidays, write the year and a colon.</div></div></div>"""
+<div class="hint">Dates as year-month-day. Business-hours clocks stop on these days. Every year you report on needs its line, or the report stops: for a year with no holidays, write the year and a colon.</div></div></div>
+{waiting}"""
 
 
 def _branding_form(v: dict, old: dict) -> str:
