@@ -1,0 +1,73 @@
+{
+  "tool": "Datto Autotask PSA",
+  "delimiter": ",",
+  "client": {
+    "column": "Organization*"
+  },
+  "columns": {
+    "ticket_id": "Autotask Ticket Number (updates only)",
+    "category": "Issue Type",
+    "subcategory": "Sub-Issue Type",
+    "assignment_group": "Queue [required if no Primary Resource]",
+    "short_description": "Title*"
+  },
+  "values": {
+    "type": {
+      "column": "Ticket Type*",
+      "map": {
+        "Service Request": "request",
+        "Incident": "incident",
+        "Problem": "problem",
+        "Change Request": "change"
+      }
+    },
+    "priority": {
+      "column": "Priority*",
+      "map": {}
+    },
+    "status": {
+      "column": "Status*",
+      "map": {}
+    },
+    "channel": {
+      "column": "Source*",
+      "blank": "",
+      "map": {}
+    }
+  },
+  "dates": {
+    "opened_at": "Create Date/Time",
+    "resolved_at": "Complete Date/Time"
+  },
+  "person_columns": [
+    "Contact",
+    "Primary Resource [required if no Queue]",
+    "Created By Resource",
+    "Created By Contact",
+    "First Response Initiating Resource",
+    "Completed By"
+  ],
+  "header_also": {
+    "Organization*": "Organization",
+    "Title*": "Title",
+    "Ticket Type*": "Ticket Type",
+    "Priority*": "Priority",
+    "Status*": "Status",
+    "Source*": "Source",
+    "Autotask Ticket Number (updates only)": "Autotask Ticket Number",
+    "Queue [required if no Primary Resource]": "Queue",
+    "Primary Resource [required if no Queue]": "Primary Resource"
+  },
+  "not_in_export": [
+    "closed_at",
+    "reassignment_count",
+    "reopen_count",
+    "first_contact_resolution",
+    "sla_response_met",
+    "sla_resolution_met"
+  ],
+  "notes": [
+    "Datto Autotask PSA: this reading is untested with a real export; check the figures against Autotask",
+    "first_response_at: 'First Response Date/Time' is not used (Autotask describes it as when the first response is or was due), shown as 'not provided'"
+  ]
+}

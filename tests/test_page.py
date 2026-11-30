@@ -500,7 +500,7 @@ def test_wrong_tool_says_which_tool_fits(server, tmp_path, demo_rows):
 
 def test_file_that_fits_no_tool_says_so(server):
     resp = post_check(server, {"tool": "servicenow", "month": MONTH}, [("export", "e.csv", b"a,b\n1,2\n")])
-    assert "do not fit any of the five tools" in resp[2]
+    assert "do not fit any of the six tools" in resp[2]
 
 
 def test_column_language_label_is_clear(server):

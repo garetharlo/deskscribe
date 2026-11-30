@@ -24,6 +24,9 @@ CSV or Excel (`.xlsx`) exports from ServiceNow, Jira Service Management, TOPdesk
 or German column names). If your columns differ, the page asks you to match them. Product names belong to their
 owners; this project is not affiliated with any of them.
 
+Datto Autotask PSA exports are read too (English column names only), but this is **untested with a real export**: it
+was built from the vendor's public help pages. See `docs/ticket-format.md`.
+
 An `.xlsx` file needs its tickets on one sheet. Old `.xls` files must be saved as `.xlsx` or CSV first, and the hours
 file is still CSV only. See `docs/ticket-format.md`.
 
@@ -127,7 +130,8 @@ None of these are built or promised.
 
 **Inputs and accuracy**
 
-- Support more ticket tools, such as HaloPSA, ConnectWise, Autotask or ManageEngine.
+- Support more ticket tools, such as HaloPSA, ConnectWise or ManageEngine. Left out so far because no publicly
+  documented export column names were found for them.
 
 **Outputs**
 

@@ -1,10 +1,38 @@
 # The common ticket format
 
-Every ticket export (ServiceNow, Jira Service Management, TOPdesk, Freshservice, Zendesk, UCI 498 ...) is turned
-into this one format by a reader. The figure engine only ever sees this format.
+Every ticket export (ServiceNow, Jira Service Management, TOPdesk, Freshservice, Zendesk, Datto Autotask PSA,
+UCI 498 ...) is turned into this one format by a reader. The figure engine only ever sees this format.
 
 One CSV file, UTF-8, comma separated, one row per ticket, header row with exactly these column names. An Excel
 `.xlsx` file with the same columns works too (see below).
+
+## Datto Autotask PSA (untested with a real export)
+
+Built only from the vendor's public help pages; no real export has been seen. Check the figures against Autotask.
+
+- Export from Search > Tickets with **Export > In Import Template Format** (not "In Current Format", whose column
+  names are not documented). Autotask exports only the first 5,000 records.
+- Column names: the table on the
+  [Ticket Import help page](https://autotask.net/help/Content/4_Admin/_UTILITIES_IMPORT/Ticket_Import.htm). That table
+  marks some names with `*` or a bracketed note, such as `Title*` or `Queue [required if no Primary Resource]`.
+  **Whether a real export's first line has these marks is not confirmed**, so both are read: with them, and without
+  (`Title`, `Queue`, `Primary Resource`, `Autotask Ticket Number`).
+- Read: `Autotask Ticket Number (updates only)`, `Organization*` (client), `Ticket Type*`, `Priority*`, `Status*`,
+  `Source*` (channel), `Issue Type` (category), `Sub-Issue Type`, `Queue [...]` (team), `Create Date/Time` (opened),
+  `Complete Date/Time` (resolved), `Title*`. Taking `Issue Type` as the category (not `Ticket Category`) and the
+  completion time as the resolved time is this project's choice.
+- Ticket types `Service Request`, `Incident`, `Problem` and `Change Request` are known. `Alert` is asked about.
+  Priority, status and source values are set up by each site, so all of them are asked about once and saved. More than
+  15 different statuses or priorities cannot be matched and stop the read.
+- The date and time form is each user's own Autotask setting, so you are asked how to read it if it is not
+  year-month-day. An open, in-progress or waiting ticket that has a `Complete Date/Time` stops the read.
+- Not used: first response (`First Response Date/Time` is described as when the response "is or was due"), SLA met or
+  missed (`Service Level Agreement` is only the agreement's name), closed time, reassignments, reopens, first-contact
+  resolution.
+- `Contact`, `Primary Resource [...]`, `Created By Resource`, `Created By Contact`,
+  `First Response Initiating Resource` and `Completed By` are read only for the leak check. `Description`,
+  `Resolution` and user-defined fields are not read.
+- English column names only.
 
 ## Excel (`.xlsx`) files
 

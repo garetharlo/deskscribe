@@ -50,7 +50,8 @@ MAX_ROUNDS = 6  # question rounds: columns, dates, time zones and values; a few 
 
 TOOLS = (("servicenow", "ServiceNow"), ("jira", "Jira Service Management"), ("topdesk", "TOPdesk"),
          ("freshservice", "Freshservice"), ("zendesk", "Zendesk"),
-         ("common", "Already in DeskScribe's common format"))
+         ("autotask", "Datto Autotask PSA (untested with a real export)"),
+         ("common","Already in DeskScribe's common format"))
 COMMENTARY = (("rules", "Written by fixed rules (no AI)"), ("none", "Leave empty"),
               ("local", "Local model"), ("cloud", "Claude (cloud)"))
 IMAGES = (".png", ".jpg", ".jpeg")
@@ -166,6 +167,9 @@ def check_files(work: Path, store: Path, fields) -> str:
     export_lang = _text(fields, "export_lang", "en")
     if export_lang not in ("en", "de"):
         raise Stop("Pick the interface language of the export: English or German.")
+    if tool != "common" and not mapped.has_map(_map_name(tool, export_lang)):
+        raise Stop(f"{dict(TOOLS)[tool]} is only read with English column names. Set \"Column names in the export\" "
+                   "to English and check the files again.")
     month = _text(fields, "month")
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
         raise Stop("Pick the month (year and month, like 2026-10).")
@@ -524,8 +528,10 @@ PAGE_DETAILS = {"no SLA folder given (--sla-dir)": "no SLA settings files were c
 
 def _columns_fit(path: Path, tool: str, lang: str) -> bool:
     """True when the export has every column this map needs (it may still stop later for another reason)."""
+    if not mapped.has_map(_map_name(tool, lang)):
+        return False  # not every tool has a German map
     try:
-        mapped.read(path, tool + ("_de" if lang == "de" else ""))
+        mapped.read(path, _map_name(tool, lang))
     except ReaderStop as e:
         return "missing column" not in str(e)
     except Exception:  # noqa: BLE001 - only a hint; a file that breaks the reader in another way does not fit
@@ -551,7 +557,7 @@ def _reader_stop_words(path: Path, tool: str, lang: str, detail: str) -> str:
             head += (f" Its columns fit {tools[t]} with {langs[ln]} column names: choose \"{tools[t]}\" and "
                      f"\"{langs[ln]}\" above and check the files again.")
         else:
-            head += " Its columns do not fit any of the five tools. Check that it is the ticket export."
+            head += " Its columns do not fit any of the six tools. Check that it is the ticket export."
     return f"{head}\n\nDetails: {detail}"
 
 

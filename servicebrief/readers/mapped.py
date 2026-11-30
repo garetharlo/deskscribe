@@ -29,6 +29,9 @@ Map keys (all optional except `columns.ticket_id`, `dates.opened_at`, `values.pr
              "status_if": {"cancelled": "cancelled"}, "absent_is_false": true}
   person_columns: [...], email_columns: [...]   (more_person_columns: [...] the same, used only when present)
   not_in_export: [common columns]    reported as "not provided"
+  header_also: {column name the map uses: one other spelling of it}   (Autotask 'Title*' or 'Title'). The other
+           spelling is read only when the export does not have the map's own name.
+  notes: [fixed reader notes]
   done_at:  {"column": ...}   optional: when the ticket moved to done (Jira "Status category changed"); used only
             for a finished ticket with no resolved time, and only if the person chose "use the closed time"
 """
@@ -52,6 +55,17 @@ FORMULA = re.compile(r"^=[A-Za-z][A-Za-z0-9.]*\(")  # '=SUM(A1:A3)': Excel formu
 
 class ReaderStop(Exception):
     """The export cannot be read safely; the message lists every reason."""
+
+
+def has_map(tool: str) -> bool:
+    return (MAPS / f"{tool}.json").is_file()
+
+
+def usual_headers(header: list[str], m: dict) -> list[str]:
+    """The export's header with the map's "header_also" spellings written the map's way. A column the export already
+    has under the map's own name wins: the other spelling is then left as it is (and not read)."""
+    back = {other: name for name, other in m.get("header_also", {}).items() if name not in header}
+    return [back.get(h, h) for h in header]
 
 
 def load_map(tool: str) -> dict:
@@ -238,7 +252,8 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
             raise ReaderStop(f"{name} export {path} is empty")
         header = [h.strip() for h in table[0]]
         numbered = list(enumerate(table[1:], start=2))
-    formats = m.get("date_formats") or [m.get("date_format", DATETIME_FORMAT)]
+    header = usual_headers(header, m)
+    formats =m.get("date_formats") or [m.get("date_format", DATETIME_FORMAT)]
     drop_tz = m.get("drop_timezone", False)
     allowed_offsets = set(m.get("allowed_offsets", []))
     seen_offsets: set[str] = set()
@@ -491,6 +506,7 @@ def read(path: str | Path, tool: str, client: str | None = None, mapping: dict |
             notes.append(f"{target}: from the '{tag}' tag; tickets without the tag count as false")
     for target in m.get("not_in_export", []):
         notes.append(f"{target}: not in this export, shown as 'not provided'")
+    notes += m.get("notes", [])
     has_seconds = excel and any(isinstance(c, xlsx.DateCell) and c.when.second for _, cells in numbered for c in cells)
     if any("%S" not in f for f in formats) and not has_seconds:
         notes.append("times in this export have no seconds; resolution times are to the minute")

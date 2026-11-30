@@ -2,7 +2,7 @@
 
 ## 1. What DeskScribe is
 
-DeskScribe turns a ticket tool's CSV or Excel (.xlsx) export into monthly client reports in Word (both a client copy and an internal copy), on this computer only. It works with exports from ServiceNow, Jira Service Management, TOPdesk, Freshservice, and Zendesk.
+DeskScribe turns a ticket tool's CSV or Excel (.xlsx) export into monthly client reports in Word (both a client copy and an internal copy), on this computer only. It works with exports from ServiceNow, Jira Service Management, TOPdesk, Freshservice, and Zendesk. Datto Autotask PSA is also listed, but it is untested with a real export.
 
 ## 2. Getting started
 

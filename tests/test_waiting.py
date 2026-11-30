@@ -559,7 +559,7 @@ def test_page_second_month_uses_the_remembered_setting(server, demo_rows, tmp_pa
     # an export without the column then stops in plain words
     resp = post_check(server, fields, [("export", "e.csv", export_path.read_bytes())])
     assert resp[0] == 200 and "take waiting time from the column" in resp[2]
-    assert "Its columns fit" not in resp[2] and "do not fit any of the five tools" not in resp[2]
+    assert "Its columns fit" not in resp[2] and "do not fit any of the six tools" not in resp[2]
 
 
 def test_page_broken_sla_file_still_gives_its_own_stop(server, demo_rows, tmp_path):

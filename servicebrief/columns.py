@@ -25,7 +25,8 @@ from servicebrief import leakcheck, sla_settings
 from servicebrief.readers import mapped, matching
 from servicebrief.readers.mapped import ReaderStop
 
-TOOLS = ("servicenow", "jira", "topdesk", "freshservice", "zendesk")
+TOOLS = ("servicenow", "jira", "topdesk", "freshservice", "zendesk", "autotask")
+UNTESTED = {"autotask": "Datto Autotask PSA (untested with a real export)"}
 MAX_ROUNDS = 6  # columns, then dates, then time zones and values; a few rounds at most
 
 
@@ -61,6 +62,10 @@ def run(export: str | Path, tool: str, matches_path: str | Path, out: str | Path
         ask=input, say=print, sla_files=()) -> int:
     waiting = sla_settings.waiting_rules(sla_files)  # a broken settings file stops before any question
     map_name = tool + ("_de" if column_names == "de" else "")
+    if tool in UNTESTED:
+        if not mapped.has_map(map_name):
+            raise ReaderStop(f"{UNTESTED[tool]} is only read with English column names: leave out --column-names de.")
+        say(f"{UNTESTED[tool]}: check the figures against the ticket tool.")
     base = mapped.load_map(map_name)
     mp = Path(matches_path)
     if mp.exists() and not ask_again:
@@ -121,7 +126,9 @@ def main(argv=None, ask=input, say=print) -> int:
     ap = argparse.ArgumentParser(prog="python -m servicebrief.columns",
                                  description="Read a ticket tool's export, matching your columns (answers saved).")
     ap.add_argument("--export", required=True, help="the ticket tool's export (CSV or .xlsx)")
-    ap.add_argument("--tool", required=True, choices=TOOLS)
+    ap.add_argument("--tool", required=True, choices=TOOLS,
+                    help="the ticket tool; autotask = Datto Autotask PSA (untested with a real export), export it "
+                         "'In Import Template Format'")
     ap.add_argument("--column-names", choices=("en", "de"), default="en",
                     help="language of the export's column names (look at its first line), not the report language")
     ap.add_argument("--matches", required=True, help="your saved column matches (made on the first run)")

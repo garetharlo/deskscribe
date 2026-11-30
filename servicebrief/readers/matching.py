@@ -26,7 +26,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 from servicebrief.readers import xlsx
-from servicebrief.readers.mapped import UTF8_LETTER, ReaderStop, _parse_date, excel_problems, read_excel, read_text
+from servicebrief.readers.mapped import (UTF8_LETTER, ReaderStop, _parse_date, excel_problems, read_excel, read_text,
+                                         usual_headers)
 
 VERSION = 1
 MAX_VALUES = 15  # more unknown values than this in one column = probably the wrong column
@@ -82,7 +83,8 @@ DATE_FORMATS = [
     "%Y-%m-%d %H:%M:%S %z", "%Y-%m-%d %H:%M %z",
     "%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%y %H:%M",
     "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%m/%d/%Y %H:%M:%S", "%m/%d/%Y %H:%M", "%m/%d/%Y %I:%M %p",
-    "%m/%d/%y %I:%M %p", "%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M",
+    "%m/%d/%y %I:%M %p", "%d/%m/%Y %I:%M %p", "%d/%m/%y %I:%M %p",  # both orders, so neither is assumed
+    "%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M",
     "%d/%b/%y %I:%M %p", "%d/%b/%Y %I:%M %p", "%d/%b/%y %H:%M", "%d %b %Y %H:%M", "%d %b %Y %H:%M:%S",
 ]
 
@@ -426,6 +428,7 @@ def questions(path: str | Path, base: dict, matches: dict | None = None) -> list
             return [table]
         header = [h.strip() for h in table[0]]
         rows = [r for r in table[1:] if len(r) == len(header) and any(c.strip() for c in r)]
+    header = usual_headers(header, m)  # as the reader will see them
     col_of = {h: i for i, h in reversed(list(enumerate(header)))}
     reverse = {to: k for k, to in matches.get("columns", {}).items() if to}
 
