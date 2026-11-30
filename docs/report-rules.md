@@ -53,7 +53,7 @@ commentary ("Commentary: ..." in bold, Step 10) or, when there is none, the empt
 ## Command line
 python -m servicebrief.report --tickets T --client C --month YYYY-MM --out out/x.docx --names N [--hours H]
 [--sla-settings S] [--notes F] [--allow WORD] [--history DIR] [--replace-month]
-[--commentary none|rules|cloud|local] [--language en|de] [--model M] [--local-url URL]
+[--commentary none|rules|cloud|local] [--language en|de|es] [--model M] [--local-url URL]
 prints the output path. Chart pictures go to a folder `<out stem>_charts` next to the output file.
 
 ## Two copies and the leak check (Day 6)
@@ -139,7 +139,7 @@ prints the output path. Chart pictures go to a folder `<out stem>_charts` next t
     on this laptop"; empty means the default. It refuses an address that does not start with `http://` or `https://`,
     has spaces, a user name, `?` or `#`, or a port outside 1 to 65535, and a name over 200 characters or on more than
     one line. For an address on another computer it says so before the reports are made.
-- `--language en|de`: the commentary's language (the rest of the report stays English). German uses 1.416 and 85,3 %.
+- `--language en|de|es`: the whole report's language, commentary included. German and Spanish use 1.416 and 85,3 %.
 - The facts table (`servicebrief/facts.py`) is built per section from the engine's figures; the only figures made
   there are the changes the tables show (difference, percent change worked out two ways, change in points). A figure
   that is not provided gives no fact. Small samples (fewer than 10) give their counts but no percent.
@@ -286,6 +286,22 @@ prints the output path. Chart pictures go to a folder `<out stem>_charts` next t
 - Known limits: the room for text is estimated with a wider font than the report's, so some slides have space to
   spare; a short sentence or a commentary can land on a slide of its own. Looked at in LibreOffice, not in Microsoft
   PowerPoint.
+
+## Spanish
+- European Spanish (es-ES). **Not checked by a native speaker**; the internal copy of a Spanish report says so under
+  "Cómo se redactó el comentario" (German has no such sentence).
+- Every text of `wording_de.py` has its Spanish in `wording_es.py` (a test compares both with the code). The fixed-rule
+  sentences are in `commentary_es.py`, the stricter number check in `numcheck_es.py` (`docs/number-check.md`).
+- Numbers: decimal comma, a full stop between thousands from 1.000 upwards (1.416, not the "1416" or "1 416" some
+  style guides prefer for four digits), a space before %. Months: "marzo de 2026"; chart months "mar 26"; business
+  hours "lun-vie 08:00-18:00".
+- Notes headings: `## Incidentes graves`, `## Acciones`, `## Riesgos`, `## Otros` (`--language es` writes that
+  template).
+- Left in English or as written, as in a German report: category, team, client and person-given texts (the export,
+  notes and branding files are never translated), the reader's notes on how the export was read (the heading says
+  they are in English), the word "uncategorised" for a ticket without a category, error details from deeper down,
+  command-line and log messages, "SLA", "P1" to "P4", the units
+  "min", "h" and "s", the model's name, "DeskScribe", the notes lines "Client:" and "Month:", and the page itself.
 
 ## Where the hours go (Step 14)
 - Section 4a, after Backlog, in both copies: the elapsed-time note, the effort chart (share of elapsed time and of

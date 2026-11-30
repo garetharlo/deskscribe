@@ -33,6 +33,7 @@ from servicebrief.readers import mapped
 from servicebrief import pdf as pdf_mod
 from servicebrief import sla_settings as sla_mod
 from servicebrief import slides as slides_mod
+from servicebrief import wording_es
 from servicebrief.figures import AGEING_BUCKETS, PRIORITIES, describe_rate, is_small, previous_month, rate_value
 from servicebrief.wording import data_name, month_name, num, tr
 
@@ -54,7 +55,7 @@ _SUMMARY_RATES = [("Resolution SLA met", "sla_resolution"), ("Response SLA met",
 
 def month_in_words(month: str, lang: str = "en") -> str:
     year, mm = month.split("-")
-    return f"{month_name(int(mm), lang)} {year}"
+    return f"{month_name(int(mm), lang)}{' de' if lang == 'es' else ''} {year}"
 
 
 def next_month_start(month: str) -> datetime:
@@ -424,7 +425,7 @@ def build_report(tickets_csv, client, month, out_path, hours_csv=None, sla_setti
                             orgs=[client, *((branding.display_name, branding.provider_name) if branding else ()),
                                   *((hours or {}).get("by_team") or {})])
     if lang != "en":
-        ckw["lang"] = lang  # only when German, so English chart calls stay exactly as they were
+        ckw["lang"] = lang  # only when not English, so English chart calls stay exactly as they were
 
     d = _Doc(branding, lang)
     words = month_in_words(month, lang)
@@ -614,6 +615,8 @@ def build_report(tickets_csv, client, month, out_path, hours_csv=None, sla_setti
 
     # 7. How the commentary was written (internal only)
     d.heading(tr("How the commentary was written", lang))
+    if lang == "es":
+        d.text(wording_es.NOT_CHECKED)
     for line in commentary_mod.describe(com):
         d.text(line)
     if com.mode == "cloud":
@@ -993,7 +996,7 @@ def main(argv=None) -> None:
                          "cloud: Claude drafts it - " + commentary_mod.CLOUD_PRIVACY + " local: the model on this "
                          "computer drafts it (nothing leaves the computer)")
     ap.add_argument("--language", choices=commentary_mod.LANGUAGES, default="en",
-                    help="report language: headings, tables, charts and commentary (en or de)")
+                    help="report language: headings, tables, charts and commentary (en, de or es)")
     ap.add_argument("--model", help=f"model name (cloud default {commentary_mod.DEFAULT_MODEL}, local default "
                                     f"{commentary_mod.DEFAULT_LOCAL_MODEL})")
     ap.add_argument("--pdf", action="store_true",

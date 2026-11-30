@@ -4,7 +4,7 @@ Every sentence of commentary passes through here before it goes into a report. A
 number in it is backed by a fact from the figures table, and by a fact about what the sentence talks about: the
 measure it names (opened, backlog, resolution SLA ...), the priority, type, channel or month it names, and this month
 or last month. Rounding, approximation words, the direction of a change, claims about targets, and German and Swiss
-number formats are all understood. The check never edits a sentence: it keeps it or removes it, and says why.
+number formats are all understood. Spanish has its own, stricter check (numcheck_es.py). The check never edits a sentence: it keeps it or removes it, and says why.
 """
 from __future__ import annotations
 
@@ -353,11 +353,14 @@ def _clauses(text: str, facts: list[Fact], marked: dict[str, str]) -> list[dict]
 
 def check_sentence(sentence: str, facts: list[Fact], lang: str = "en", allowed_phrases=()) -> list[str]:
     """The reasons this sentence is not backed by the facts; [] when it passes."""
-    if lang not in _NUM:
-        raise ValueError(f"lang must be 'en' or 'de' (got {lang!r})")
+    if lang not in _NUM and lang != "es":
+        raise ValueError(f"lang must be 'en', 'de' or 'es' (got {lang!r})")
     bad = [f for f in facts if f.unit not in UNITS]
     if bad:
         raise ValueError(f"unknown fact unit {bad[0].unit!r} for {bad[0].key}")
+    if lang == "es":
+        from servicebrief import numcheck_es  # imported late: it uses this module's helpers
+        return numcheck_es.check_sentence(sentence, facts, allowed_phrases)
     reasons: list[str] = []
     original = sentence
     quals_named = _named_quals(original, facts)
@@ -652,10 +655,11 @@ _NO_SPLIT_AFTER = ("ca", "z.b", "std", "vs", "approx", "e.g", "i.e", "nr", "abb"
 
 def split_sentences(text: str, lang: str = "en") -> list[str]:
     out, start = [], 0
-    for m in re.finditer(r"[.!?](?=\s+[A-ZÄÖÜ0-9„\"'(])", text):
+    capitals = "A-ZÁÉÍÓÚÜÑ¿¡«“" if lang == "es" else "A-ZÄÖÜ"
+    for m in re.finditer(r"[.!?](?=\s+[" + capitals + r"0-9„\"'(])", text):
         word = re.findall(r"[\w.]+$", text[start:m.start()])
         last = word[0].lower() if word else ""
-        if last.rstrip(".") in _NO_SPLIT_AFTER:
+        if last.rstrip(".") in _NO_SPLIT_AFTER or lang == "es" and last.rstrip(".") in ("aprox", "p", "p.p"):
             continue
         if lang == "de" and m.group(0) == "." and re.fullmatch(r"[\d.]+", last or "x"):
             continue  # "am 1. Oktober", "am 15.10. war ..."

@@ -47,6 +47,10 @@ _MONTH_NAMES_BY_LANG: dict[str, tuple[str, ...]] = {
         "Jan", "Feb", "Mär", "Apr", "Mai", "Jun",
         "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
     ),
+    "es": (
+        "ene", "feb", "mar", "abr", "may", "jun",
+        "jul", "ago", "sep", "oct", "nov", "dic",
+    ),
 }
 _MONTH_RE = re.compile(r"([0-9]{4})-([0-9]{2})")
 _HEX_COLOUR_RE = re.compile(r"#[0-9A-Fa-f]{6}")
@@ -178,7 +182,7 @@ def check_colours(
 
 
 def month_label(month: str, lang: str = "en") -> str:
-    """Turn 'YYYY-MM' into 'Nov 25' (or German 'Mär 26'). Raises ValueError if invalid."""
+    """Turn 'YYYY-MM' into 'Nov 25' (or German 'Mär 26', Spanish 'ene 26'). Raises ValueError if invalid."""
     check_language(lang)
     if not isinstance(month, str):
         raise ValueError(f"Month must be a 'YYYY-MM' string, got {month!r}")

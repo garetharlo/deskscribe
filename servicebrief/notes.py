@@ -39,11 +39,16 @@ GERMAN_SECTIONS = {"schwerwiegende vorfälle": "Major incidents", "massnahmen": 
                    "risiken": "Risks", "weiteres": "Other", "sonstiges": "Other"}
 GERMAN_TITLES = {"Major incidents": "Schwerwiegende Vorfälle", "Actions": "Massnahmen", "Risks": "Risiken",
                  "Other": "Weiteres"}
+# Spanish headings, the same four sections: "## Riesgos" is risks, so it stays internal.
+SPANISH_SECTIONS = {"incidentes graves": "Major incidents", "incidencias graves": "Major incidents",
+                    "acciones": "Actions", "medidas": "Actions", "riesgos": "Risks", "otros": "Other",
+                    "otros asuntos": "Other"}
+SPANISH_TITLES = {"Major incidents": "Incidentes graves", "Actions": "Acciones", "Risks": "Riesgos", "Other": "Otros"}
 
 
 def _title(name: str) -> str | None:
     key = " ".join(name.split()).lower()
-    return SECTIONS.get(key) or GERMAN_SECTIONS.get(key)
+    return SECTIONS.get(key) or GERMAN_SECTIONS.get(key) or SPANISH_SECTIONS.get(key)
 
 
 class NotesError(ValueError):
@@ -140,6 +145,12 @@ def template(client: str, month: str, lang: str = "en") -> str:
                 f"# Risiken erscheinen nur in der internen Kopie. Die Zeilen Client: und Month: bitte so lassen.\n"
                 f"Client: {client}\nMonth: {month}\n\n"
                 + "\n".join(f"## {GERMAN_TITLES[t]}\n" for t in SECTIONS.values()))
+    if lang == "es":
+        return ("# Notas del responsable del servicio. Escriba los puntos bajo los títulos, cada uno con '- ' delante.\n"
+                "# Deje un título vacío si no hay nada que decir. No escriba nombres de personas.\n"
+                "# Los riesgos solo salen en la copia interna. Deje como están las líneas Client: y Month:.\n"
+                f"Client: {client}\nMonth: {month}\n\n"
+                + "\n".join(f"## {SPANISH_TITLES[t]}\n" for t in SECTIONS.values()))
     return (f"# Service manager's notes. Write points under the headings, each starting with '- '.\n"
             f"# Leave a heading empty if there is nothing to say. Do not write people's names.\n"
             f"Client: {client}\nMonth: {month}\n\n"
@@ -152,7 +163,8 @@ def main(argv=None) -> None:
     ap.add_argument("--client", required=True)
     ap.add_argument("--month", required=True, help="YYYY-MM")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--language", choices=("en", "de"), default="en", help="headings in English or German")
+    ap.add_argument("--language", choices=("en", "de", "es"), default="en",
+                    help="headings in English, German or Spanish")
     a = ap.parse_args(argv)
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", a.month):
         sys.exit(f"Stopped: month must be YYYY-MM (got {a.month!r})")

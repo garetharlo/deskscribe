@@ -2,7 +2,7 @@
 
     python -m servicebrief.batch --tickets T --month YYYY-MM --names N --out DIR
         [--hours H] [--sla-dir D] [--notes-dir D] [--branding-dir D] [--history D] [--client C ...] [--allow W ...]
-        [--commentary none|rules|cloud|local] [--language en|de] [--model M] [--local-url U] [--pdf] [--pptx]
+        [--commentary none|rules|cloud|local] [--language en|de|es] [--model M] [--local-url U] [--pdf] [--pptx]
 
 Which clients: every client with tickets opened or resolved in the month (the single report's rule); every
 client named by an SLA settings file in --sla-dir that is not in the export at all (so a missing client shows up
@@ -422,7 +422,7 @@ def main(argv=None) -> int:
                     help="as for the single report; cloud makes one call to Claude per client. "
                          + commentary_mod.CLOUD_PRIVACY)
     ap.add_argument("--language", choices=commentary_mod.LANGUAGES, default="en",
-                    help="report language: headings, tables, charts, commentary and the summary sheet (en or de)")
+                    help="report language: headings, tables, charts, commentary and the summary sheet (en, de or es)")
     ap.add_argument("--model")
     ap.add_argument("--local-url", default=commentary_mod.DEFAULT_LOCAL_URL)
     a = ap.parse_args(argv)

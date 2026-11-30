@@ -141,6 +141,34 @@ needs both words; "Ziel von 90 %" is not a "from".
 
 A sentence without numbers and without a checkable direction is kept: the check cannot judge words.
 
+## Spanish (`lang="es"`, `servicebrief/numcheck_es.py`)
+
+Spanish does not use the rules above as they stand. It is stricter: a sentence is kept only when the check understands
+all of it, and anything it cannot prove removes it. Tests: `tests/test_numcheck_es.py`. Not checked by a native
+speaker, and not yet tried against a real model's answers.
+
+- **Words:** every word must be on the list in the code. Unknown words (opinions, causes, "la mayoría", "excelente",
+  future tenses) remove the sentence.
+- **Numbers:** `1.416`, `1416` or `1 416`, decimal comma, `85,3 %`; "puntos" are changes in points. "cero" and "dos"
+  to "doce" are read, "un ticket" is 1, "ningún ticket" is 0. Larger number words, fractions, multiples ("la mitad",
+  "el doble", "se duplicó"), "al menos", ranges and dates remove the sentence. A bare year is checked as a number.
+- **One thing at a time:** a part of a sentence (cut at commas, brackets, "y", "pero", "frente a") may speak of one
+  measure only. "tickets abiertos" are tickets opened; "tickets pendientes" are those still open. "SLA" alone is not
+  enough. A priority, type or channel carries on into the next part unless it says "general".
+- **Last month:** its figures match only when the sentence says so next to them; this month's figures and changes
+  never match a sentence about what "el mes anterior" did.
+- **Directions:** "subió", "bajó", "más", "menos", "mejoró", "sin cambios" and the like must be proved by the
+  measure's change, by "de X a Y", or by a checked change figure. A change must say which way it went. Comparisons
+  are only understood with last month: not "más que P1" or "más que en septiembre".
+- **Claims:** "por debajo / por encima de su objetivo" and "cumplió su objetivo" are checked against the figure and
+  its target (equal counts as met, not as above); resolution or response must be clear. "El tipo de ticket más
+  frecuente", "el canal más utilizado", "la prioridad con más tickets nuevos" must be the largest. Other "most/least",
+  "todos", "ningún" and negations are removed.
+- **Nothing to check** (no number, direction, claim): removed.
+- Known limits: as in the other languages, a number is accepted when a figure of the right topic rounds to it ("1 día"
+  passes for 0,5 days), and two figures of the same topic with the same value cannot be told apart. Many good
+  sentences with unusual wording are removed; the internal copy lists each with its reason.
+
 ## Known limits
 
 - A number can match an unrelated fact that happens to have the same value ("3 tickets" passes if any count is 3).

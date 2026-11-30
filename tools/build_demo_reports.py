@@ -1,6 +1,6 @@
 """Build both report copies for every demo client-month and count leak-check stops. Made-up data only.
 
-    python tools/build_demo_reports.py [--business | --monthly] [--commentary none|rules] [--language en|de]
+    python tools/build_demo_reports.py [--business | --monthly] [--commentary none|rules] [--language en|de|es]
         [--branding]
 
 Uses data/demo (tickets, hours, staff names, the notes for Brisenwerk 2026-10) and the demo SLA settings
@@ -8,7 +8,7 @@ Uses data/demo (tickets, hours, staff names, the notes for Brisenwerk 2026-10) a
 so every flag is worked out). Writes to out/demo_reports/. Every failure is listed; nothing is skipped quietly.
 --branding: each client's branding file from data/demo/branding (python tools/make_demo_branding.py writes them);
 reports go to a folder with "_branding" in its name.
---language de: the whole report in German (Step 13). Each German copy is also read back and checked: no English
+--language de|es: the whole report in German or Spanish. Each such copy is also read back and checked: no English
 text of the report left in it (a missed translation), and no sharp s (Swiss style writes "ss"); each is a failure.
 Commentary: the fixed rules (default) or none. The cloud and local models are not offered here: 39 calls would use
 the API credit or tie up the local model; try them on one report with python -m servicebrief.report.
@@ -103,7 +103,9 @@ def main(argv=None) -> int:
         sla = DEMO / f"sla_{short}{'_business' if a.business else ''}.toml"
         for m in months:
             notes = DEMO / f"notes_{short}_{m}.txt"
-            if a.language == "de" and (DEMO / "notes_de" / f"notes_{short}_{m}_de.txt").exists():
+            if a.language == "es":
+                notes = DEMO / "no_spanish_notes"  # the demo notes are English and German only
+            elif a.language == "de" and (DEMO / "notes_de" / f"notes_{short}_{m}_de.txt").exists():
                 notes = DEMO / "notes_de" / f"notes_{short}_{m}_de.txt"  # German headings and text
             try:
                 report.build_copies(DEMO / "monthly" / f"tickets_{m}.csv" if a.monthly else tickets, client, m,

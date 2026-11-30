@@ -29,7 +29,8 @@ from servicebrief.numcheck import Fact
 from servicebrief.wording import data_name, tr
 
 MODES = ("none", "rules", "cloud", "local")
-LANGUAGES = ("en", "de")
+LANGUAGES = ("en", "de", "es")
+_COMMA = ("de", "es")  # decimal comma, full stop between thousands, space before %
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_LOCAL_URL = "http://127.0.0.1:8890/v1"
 DEFAULT_LOCAL_MODEL = "gpt-oss-120b"
@@ -77,26 +78,26 @@ class Commentary:
 
 def fmt_int(v: int, lang: str) -> str:
     s = f"{abs(int(v)):,}"
-    return s.replace(",", ".") if lang == "de" else s
+    return s.replace(",", ".") if lang in _COMMA else s
 
 
 def fmt_dec(v: float, dec: int, lang: str) -> str:
     s = f"{abs(v):,.{dec}f}"
-    if lang == "de":
+    if lang in _COMMA:
         s = s.replace(",", "\0").replace(".", ",").replace("\0", ".")
     return s
 
 
 def fmt_pct(v: float, lang: str, dec: int = 1) -> str:
-    return fmt_dec(v, dec, lang) + (" %" if lang == "de" else "%")
+    return fmt_dec(v, dec, lang) + (" %" if lang in _COMMA else "%")
 
 
 def fmt_target(v: float, lang: str) -> str:
     """90.0 -> '90%', 95.5 -> '95.5%' (as in the SLA targets table)."""
     s = f"{v:.2f}".rstrip("0").rstrip(".")
-    if lang == "de":
+    if lang in _COMMA:
         s = s.replace(".", ",")
-    return s + (" %" if lang == "de" else "%")
+    return s + (" %" if lang in _COMMA else "%")
 
 
 def fmt_value(f: Fact, lang: str) -> str:
@@ -110,12 +111,14 @@ def fmt_value(f: Fact, lang: str) -> str:
         unit = " points" if f.unit == "pts" else "%"
         if lang == "de":
             unit = " Prozentpunkte" if f.unit == "pts" else " %"
+        elif lang == "es":
+            unit = " puntos porcentuales" if f.unit == "pts" else " %"
         return sign + fmt_dec(v, 1, lang) + unit
     if f.unit == "hours":
         sign = "-" if v < 0 else ""
         return sign + fmt_dec(v, 2 if f.key in ("booked_hours", "planned_hours", "overtime_hours") else 1, lang) \
-            + (" Stunden" if lang == "de" else " hours")
-    return fmt_dec(v, 0 if float(v).is_integer() else 1, lang) + (" Tage" if lang == "de" else " days")
+            + {"en": " hours", "de": " Stunden", "es": " horas"}[lang]
+    return fmt_dec(v, 0 if float(v).is_integer() else 1, lang) + {"en": " days", "de": " Tage", "es": " días"}[lang]
 
 
 def allowed_phrases(sla=None, lang: str = "en") -> list[str]:
@@ -140,6 +143,9 @@ def _dir(v: float, lang: str) -> str:
 
 
 def _rules_section(section: str, facts: list[Fact], lang: str) -> str:
+    if lang == "es":
+        from servicebrief import commentary_es  # imported late: it uses this module's number formats
+        return commentary_es.rules_section(section, facts)
     g = lambda k: _get(facts, k)  # noqa: E731
     de = lang == "de"
     out: list[str] = []
@@ -331,8 +337,8 @@ the figures show. Rules:
 
 def build_prompt(facts: dict[str, list[Fact]], lang: str, leave_out=()) -> str:
     """The text sent to the model: the facts table per section, nothing else. Sections in leave_out are not sent.
-    German (Step 13): the whole prompt is German, the labels from wording_de.label_de."""
-    label = (lambda text: text) if lang == "en" else _german_label
+    German and Spanish: the whole prompt is in that language, the labels from label_de / label_es."""
+    label = (lambda text: text) if lang == "en" else _label_in(lang)
     lines = [tr("Write the commentary in English (number format 1,416 and 85.3%). Write every number in digits, as "
                 "the table shows it.", lang), ""]
     for sec in SECTIONS:
@@ -350,9 +356,12 @@ def build_prompt(facts: dict[str, list[Fact]], lang: str, leave_out=()) -> str:
     return "\n".join(lines)
 
 
-def _german_label(text: str) -> str:
-    from servicebrief.wording_de import label_de
-    return label_de(text)
+def _label_in(lang: str):
+    if lang == "de":
+        from servicebrief.wording_de import label_de
+        return label_de
+    from servicebrief.wording_es import label_es
+    return label_es
 
 
 def system_prompt(lang: str) -> str:
@@ -360,6 +369,9 @@ def system_prompt(lang: str) -> str:
     if lang == "de":
         from servicebrief.wording_de import SYSTEM_DE
         return SYSTEM_DE
+    if lang == "es":
+        from servicebrief.wording_es import SYSTEM_ES
+        return SYSTEM_ES
     return SYSTEM
 
 
@@ -600,6 +612,9 @@ def _reason(text: str, lang: str) -> str:
     """A reason (a removed sentence's, or why a model's answer was not used) in the report's language."""
     if lang == "en":
         return text
+    if lang == "es":
+        from servicebrief.wording_es import reason_es
+        return reason_es(text)
     from servicebrief.wording_de import reason_de
     return reason_de(text)
 

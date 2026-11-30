@@ -124,7 +124,7 @@ def demo_figures():
     return out
 
 
-@pytest.mark.parametrize("lang", ["en", "de"])
+@pytest.mark.parametrize("lang", ["en", "de", "es"])
 @pytest.mark.parametrize("client", list(SHORT))
 def test_rules_texts_pass_the_check_for_every_demo_month(demo_figures, client, lang):
     sla, months, figs = demo_figures[client]

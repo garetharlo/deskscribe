@@ -2,17 +2,19 @@
 through tr(), and every number shown goes through num().
 
 English is the source: tr(text, "en") gives the text back unchanged, so English reports stay exactly as they were.
-German texts are in wording_de.py (DE: English text -> German text). A text with no German entry stops the run
-(KeyError) instead of leaving English in a German report; tests/test_wording.py finds every tr("...") in the
-code and checks each has its German entry.
+German texts are in wording_de.py (DE: English text -> German text), Spanish in wording_es.py (ES). A text with no
+entry stops the run (KeyError) instead of leaving English in a translated report; tests/test_wording.py finds every
+tr("...") in the code and checks each has its German and its Spanish entry.
 
 German style (for Swiss readers): "ss", never the sharp s; formal ("Sie"); numbers as the commentary writes them
 and the number check reads them: 1.416 and 85,3 % (numcheck.py).
+Spanish style (es-ES, not checked by a native speaker): formal ("usted"); 1.416 and 85,3 % (numcheck_es.py).
 Texts that carry figures are templates with {named} fields, filled after translation: tr(...).format(...).
 """
 from __future__ import annotations
 
-LANGUAGES = ("en", "de")
+LANGUAGES = ("en", "de", "es")
+LANGUAGE_NAMES = {"en": "English", "de": "German", "es": "Spanish"}
 
 
 def check_language(lang: str) -> str:
@@ -25,17 +27,27 @@ def tr(text: str, lang: str = "en") -> str:
     """The text in the report's language."""
     if lang == "en":
         return text
-    check_language(lang)
-    from servicebrief.wording_de import DE
+    words = table(lang)
     try:
-        return DE[text]
+        return words[text]
     except KeyError:
-        raise KeyError(f"no German wording for {text!r} (add it to servicebrief/wording_de.py)") from None
+        raise KeyError(f"no {LANGUAGE_NAMES[lang]} wording for {text!r} (add it to servicebrief/wording_{lang}.py)"
+                       ) from None
+
+
+def table(lang: str) -> dict[str, str]:
+    """The English text -> translated text list of a language other than English."""
+    check_language(lang)
+    if lang == "de":
+        from servicebrief.wording_de import DE
+        return DE
+    from servicebrief.wording_es import ES
+    return ES
 
 
 def num(text: str, lang: str = "en") -> str:
     """A number already written the English way ('1,416', '85.3%', '+2.5', '-1,204.25') in the report's
-    language: German swaps the separators and puts a space before % ('1.416', '85,3 %')."""
+    language: German and Spanish swap the separators and put a space before % ('1.416', '85,3 %')."""
     if lang == "en":
         return text
     check_language(lang)
@@ -48,9 +60,12 @@ def num(text: str, lang: str = "en") -> str:
 MONTHS = {"en": ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
                  "November", "December"),
           "de": ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
-                 "November", "Dezember")}
+                 "November", "Dezember"),
+          "es": ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+                 "noviembre", "diciembre")}
 DAYS = {"en": ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
-        "de": ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")}
+        "de": ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"),
+        "es": ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")}
 
 
 def month_name(month_number: int, lang: str = "en") -> str:
@@ -59,14 +74,14 @@ def month_name(month_number: int, lang: str = "en") -> str:
 
 def data_name(value: str, lang: str = "en") -> str:
     """A ticket type or channel of the common format ("incident", "portal", ...) as the report shows it. These are
-    the tool's own fixed words (every reader maps its export onto them), so German shows them in German. Any
+    the tool's own fixed words (every reader maps its export onto them), so a translated report translates them. Any
     other value is data and is shown as it is."""
     from servicebrief.ticket_format import CHANNELS, TYPES
     return tr(value, lang) if value in TYPES | CHANNELS | {"not provided"} else value
 
 
 def english_texts() -> set[str]:
-    """Every English text the German list must have: each string written straight into a tr(...) call in
+    """Every English text each translated list must have: each string written straight into a tr(...) call in
     servicebrief/ (also both sides of `a if x else b`, and `tr(h) for h in ("...", ...)`), plus the texts kept in
     tables and passed to tr() by name."""
     import ast
@@ -82,7 +97,7 @@ def english_texts() -> set[str]:
         return []
 
     for path in sorted(Path(__file__).resolve().parent.glob("*.py")):
-        if path.name == "wording_de.py":
+        if path.name.startswith("wording_"):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         loops: dict[str, list[str]] = {}  # loop variable -> the strings it runs over

@@ -1,7 +1,7 @@
 """Run the many-clients report on the problem demo set and compare each client's result with expected.json.
 
     python tools/make_problem_demo.py     # once: builds data/demo/problems (made-up)
-    python tools/check_batch.py [--language de]
+    python tools/check_batch.py [--language de|es]
 
 Every client must come out as expected; any difference is listed and the exit code is 1.
 """
@@ -22,8 +22,8 @@ SET = ROOT / "data" / "demo" / "problems"
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--language", choices=("en", "de"), default="en",
-                    help="report and summary sheet language (de: out/batch_check_de)")
+    ap.add_argument("--language", choices=("en", "de", "es"), default="en",
+                    help="report and summary sheet language (de: out/batch_check_de, es: out/batch_check_es)")
     a = ap.parse_args(argv)
     if not (SET / "expected.json").exists():
         sys.exit("Stopped: no problem demo set; run python tools/make_problem_demo.py first")

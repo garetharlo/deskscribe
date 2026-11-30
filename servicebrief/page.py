@@ -178,7 +178,7 @@ def check_files(work: Path, store: Path, fields) -> str:
         raise Stop("Pick the month (year and month, like 2026-10).")
     language = _text(fields, "language", "en")
     if language not in commentary_mod.LANGUAGES:
-        raise Stop("Pick the report language: English or German.")
+        raise Stop("Pick the report language: English, German or Spanish.")
     com = _text(fields, "commentary", "rules")
     if com not in commentary_mod.MODES:
         raise Stop("Pick how the commentary is written.")
@@ -508,6 +508,7 @@ def apply_answers(run: Path, form: dict) -> tuple[str, list[dict]]:
 
 
 COLUMN_LANGS = (("en", "English"), ("de", "German"))
+REPORT_LANGS = (("en", "English"), ("de", "German"), ("es", "Spanish"))
 
 # "What to do" in the page's own words; problems not listed keep the batch's advice (no command line in it)
 PAGE_ADVICE = {
@@ -822,7 +823,7 @@ def screen1(token: str, message: str = "", keep: dict | None = None, store: Path
                    f'{" checked" if v == com_now else ""}>{short[v]}</label>' for v, n in COMMENTARY)
     lang_now = k.get("language", "en")
     langs = "".join(f'<label><input type=radio name=language value="{v}"{" checked" if v == lang_now else ""}>'
-                    f'{e(n)}</label>' for v, n in COLUMN_LANGS)
+                    f'{e(n)}</label>' for v, n in REPORT_LANGS)
     month = k.get("month") or datetime.now().strftime("%Y-%m")
     again = ('<p class="note"><b>Your choices are kept below, but the browser cannot keep files: please choose the '
              'files again.</b></p>') if message else ""

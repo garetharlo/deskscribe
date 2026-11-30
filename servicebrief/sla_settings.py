@@ -85,7 +85,7 @@ class SlaSettings:
         return any(r.clock == "business" for r in self.priorities.values())
 
     def hours_in_words(self, lang: str = "en") -> str:
-        """'Mon-Fri 08:00-18:00' (or 'Mon, Wed, Fri 08:00-18:00'); German 'Mo-Fr 08:00-18:00'."""
+        """'Mon-Fri 08:00-18:00' (or 'Mon, Wed, Fri 08:00-18:00'); German 'Mo-Fr 08:00-18:00', Spanish 'lun-vie 08:00-18:00'."""
         from servicebrief.wording import DAYS, check_language
         names = DAYS[check_language(lang)]
         days = list(self.workdays)

@@ -1,4 +1,4 @@
-"""The report language (Step 13): servicebrief/wording.py and the German list in wording_de.py."""
+"""The report language (Step 13): servicebrief/wording.py and the lists in wording_de.py and wording_es.py."""
 from __future__ import annotations
 
 import re
@@ -23,6 +23,55 @@ def test_every_english_text_has_its_german_and_nothing_else():
     extra = sorted(set(DE) - texts)
     assert missing == [], f"no German for: {missing}"
     assert extra == [], f"German for texts the code does not use: {extra}"
+
+
+@pytest.mark.parametrize("lang", [x for x in wording.LANGUAGES if x != "en"])
+def test_every_translated_language_has_every_text(lang):
+    """Runs for each language the reports offer, so a new text (or a new language) cannot be missed."""
+    texts = english_texts()
+    words = wording.table(lang)
+    assert sorted(texts - set(words)) == [], f"no {lang} for these"
+    assert sorted(set(words) - texts) == [], f"{lang} texts the code does not use"
+    for en, text in words.items():
+        fields = lambda t: sorted(re.findall(r"\{(\w*)\}", t))  # noqa: E731
+        assert fields(text) == fields(en) and text.strip(), (en, text)
+
+
+# tr() calls whose text is not written in place. english_texts() cannot find such a text by itself: it must list the
+# table it comes from. A call that is new here means: add its texts to english_texts(), then add the call to this list.
+BY_NAME = {
+    "batch.py": {"h", "s", "r.status", "r.problem", "r.advice"},
+    "commentary.py": {"b[0]", "com.sent", "SECTION_TITLES[x]", "SECTION_TITLES[sec]", "MODE_WORDS[com.mode]",
+                      "oldest"},
+    "commentary_es.py": {"oldest"},
+    "numcheck.py": {"w"},
+    "numcheck_es.py": {"w", "b[0]"},
+    "report.py": {"NOT_PROVIDED", "label", "DRAFT_LINE['rules' if com.fallback else com.mode]", "b[0]",
+                  "ELAPSED_NOTE", "h", "NO_NOTES", "commentary_mod.CLOUD_PRIVACY", "delivery.OTHER", "g",
+                  "PLACEHOLDER", "title", "c['label']", "SOURCE_WORDS[source['resolution']]",
+                  "SOURCE_WORDS[source['response']]", "NONE_RECORDED", "oldest", "name", "sla_mod.CLOCKS[r.clock]",
+                  "template"},
+    "wording.py": {"value"},
+}
+
+
+def test_no_new_text_reaches_tr_by_a_name_unnoticed():
+    import ast
+    from pathlib import Path
+
+    def written(node) -> bool:
+        return (isinstance(node, ast.Constant)
+                or isinstance(node, ast.IfExp) and written(node.body) and written(node.orelse))
+
+    found: dict[str, set[str]] = {}
+    for path in Path(wording.__file__).parent.glob("*.py"):
+        if path.name.startswith("wording_"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "tr" and node.args:
+                if not written(node.args[0]):
+                    found.setdefault(path.name, set()).add(ast.unparse(node.args[0]))
+    assert found == BY_NAME
 
 
 def test_german_keeps_every_field_and_writes_ss():

@@ -1,10 +1,14 @@
 # DeskScribe
 
-DeskScribe turns a service desk's ticket export into a monthly service review in Word (and PDF or PowerPoint), in English or
-German, with figures, charts and draft commentary. It is meant for IT service managers and managed service providers
+DeskScribe turns a service desk's ticket export into a monthly service review in Word (and PDF or PowerPoint), in English,
+German or Spanish, with figures, charts and draft commentary. It is meant for IT service managers and managed service providers
 with several clients.
 
 It runs on your own computer. For each client it makes two copies: one for the client and one for internal use.
+
+**The Spanish (European Spanish) has not been checked by a native speaker;** the internal copy says so too. Its number
+check is stricter than the English and German ones: it removes any commentary sentence it cannot fully verify. The
+page's own screens are in English, and Spanish export column names are not read.
 
 **Status:** an early project, shared as it is. It has been built and tested with made-up data and small public or
 trial samples, not used in production. It is not actively maintained. Check every figure before you send a report.
@@ -135,10 +139,6 @@ None of these are built or promised.
 
 - Support more ticket tools, such as HaloPSA, ConnectWise or ManageEngine. Left out so far because no publicly
   documented export column names were found for them.
-
-**Outputs**
-
-- More languages.
 
 ## Sample data and licence
 
