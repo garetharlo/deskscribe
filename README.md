@@ -1,6 +1,6 @@
 # DeskScribe
 
-DeskScribe turns a service desk's ticket export into a monthly service review in Word (and PDF), in English or
+DeskScribe turns a service desk's ticket export into a monthly service review in Word (and PDF or PowerPoint), in English or
 German, with figures, charts and draft commentary. It is meant for IT service managers and managed service providers
 with several clients.
 
@@ -71,6 +71,9 @@ take it off the resolution times the tool works out. It is off unless you choose
 
 PDF copies need [LibreOffice](https://www.libreoffice.org/).
 
+PowerPoint copies are optional too: tick "Also make PowerPoint copies" on the page, or add `--pptx`. Each deck is made
+from the finished Word copy, so it says what that copy says and nothing else. They need no other program.
+
 ## Privacy
 
 - Figures are calculated by the code. Commentary comes from fixed rules unless you choose a model.
@@ -135,7 +138,6 @@ None of these are built or promised.
 
 **Outputs**
 
-- PowerPoint (`.pptx`) export.
 - More languages.
 
 ## Sample data and licence

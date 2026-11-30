@@ -32,6 +32,7 @@ from servicebrief import notes as notes_mod
 from servicebrief.readers import mapped
 from servicebrief import pdf as pdf_mod
 from servicebrief import sla_settings as sla_mod
+from servicebrief import slides as slides_mod
 from servicebrief.figures import AGEING_BUCKETS, PRIORITIES, describe_rate, is_small, previous_month, rate_value
 from servicebrief.wording import data_name, month_name, num, tr
 
@@ -893,7 +894,7 @@ def _finish(d: _Doc, client: str, month: str, out_path: Path, copy: str, names, 
 
 def build_copies(tickets_csv, client, month, out_path, names, hours_csv=None, sla_settings=None, charts=None,
                  work_dir=None, allow=(), notes_path=None, history_dir=None, replace_month=False,
-                 commentator=None, branding=None, pdf=False) -> dict[str, Path]:
+                 commentator=None, branding=None, pdf=False, pptx=False) -> dict[str, Path]:
     """Both copies from one run: <stem>_client.docx and <stem>_internal.docx. If either fails the leak check,
     neither is left behind.
     history_dir: the month history folder (history.py). Earlier months come from it, and this month is saved to it
@@ -902,7 +903,9 @@ def build_copies(tickets_csv, client, month, out_path, names, hours_csv=None, sl
     commentator: commentary.Commentator; the commentary is written once and both copies get the same text.
     branding: a branding file or branding.Branding, read once; both copies get the same branding.
     pdf: also a PDF of each copy (pdf.py, LibreOffice), added as "client_pdf" and "internal_pdf"; a PDF that
-    fails a check removes everything this call made."""
+    fails a check removes everything this call made.
+    pptx: also a PowerPoint copy of each (slides.py, made from the Word copy), added as "client_pptx" and
+    "internal_pptx"; likewise, a deck that fails a check removes everything this call made."""
     if commentator is None:
         commentator = commentary_mod.Commentator("rules")
     out_path = Path(out_path)
@@ -916,13 +919,15 @@ def build_copies(tickets_csv, client, month, out_path, names, hours_csv=None, sl
         history_mod.save_month(history_dir, client, figs, hours, replace=replace_month, dry_run=True,
                                names=names or (), allow=allow)
     soffice = pdf_mod.find_soffice() if pdf else None  # no LibreOffice = stop before anything is built
-    for copy in COPIES:  # an earlier run's PDF must never stand beside new Word copies
-        old = out_path.with_name(f"{out_path.stem}_{copy}.pdf")
-        try:
-            old.unlink(missing_ok=True)
-        except OSError:
-            raise pdf_mod.PdfError(f"{old.name} from an earlier run cannot be removed: close it if it is open in "
-                                   "a PDF viewer") from None
+    for copy in COPIES:  # an earlier run's PDF or deck must never stand beside new Word copies
+        for ext, error, app in (("pdf", pdf_mod.PdfError, "a PDF viewer"),
+                                ("pptx", slides_mod.SlidesError, "PowerPoint")):
+            old = out_path.with_name(f"{out_path.stem}_{copy}.{ext}")
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                raise error(f"{old.name} from an earlier run cannot be removed: close it if it is open in "
+                            f"{app}") from None
     done: dict[str, Path] = {}
     try:
         for copy in COPIES:
@@ -934,6 +939,11 @@ def build_copies(tickets_csv, client, month, out_path, names, hours_csv=None, sl
             for copy in COPIES:
                 done[f"{copy}_pdf"] = out_path.with_name(f"{out_path.stem}_{copy}.pdf")
                 pdf_mod.to_pdf(done[copy], names=names or (), allow=allow, soffice=soffice)
+        if pptx:
+            for copy in COPIES:
+                done[f"{copy}_pptx"] = out_path.with_name(f"{out_path.stem}_{copy}.pptx")
+                slides_mod.to_pptx(done[copy], names=names or (), allow=allow,
+                                   lang=getattr(commentator, "language", "en"))
         if history_dir is not None:
             history_mod.save_month(history_dir, client, figs, hours, replace=replace_month,
                                    names=names or (), allow=allow)
@@ -988,6 +998,8 @@ def main(argv=None) -> None:
                                     f"{commentary_mod.DEFAULT_LOCAL_MODEL})")
     ap.add_argument("--pdf", action="store_true",
                     help="also a PDF of each copy, made by LibreOffice (free; Word is not needed)")
+    ap.add_argument("--pptx", action="store_true",
+                    help="also a PowerPoint copy of each, made from the Word copy")
     ap.add_argument("--local-url", default=commentary_mod.DEFAULT_LOCAL_URL,
                     help="the local model's OpenAI-compatible address")
     a = ap.parse_args(argv)
@@ -997,10 +1009,10 @@ def main(argv=None) -> None:
         for p in build_copies(a.tickets, a.client, a.month, a.out, names, hours_csv=a.hours,
                               sla_settings=a.sla_settings, allow=a.allow, notes_path=a.notes,
                               history_dir=a.history, replace_month=a.replace_month,
-                              commentator=commentator, branding=a.branding, pdf=a.pdf).values():
+                              commentator=commentator, branding=a.branding, pdf=a.pdf, pptx=a.pptx).values():
             print(p)
     except (ValueError, OSError, figures.InvalidTickets, figures.FigureMismatch, leakcheck.LeakFound,
-            pdf_mod.PdfError) as e:
+            pdf_mod.PdfError, slides_mod.SlidesError) as e:
         sys.exit(f"Stopped: {e}")
 
 

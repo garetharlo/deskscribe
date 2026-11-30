@@ -40,7 +40,7 @@ The steps along the top of the page show where you are: Your files, Clients, Rep
      built), and, if you have them, the service manager's notes files (.txt). After the first month, choose no file
      here: the remembered ones are used (see section 5).
    - Box 3, "The reports": the report language, who writes the commentary (fixed rules, leave empty, the model on
-     this laptop, or Claude in the cloud), and whether to also make PDF copies.
+     this laptop, or Claude in the cloud), and whether to also make PDF or PowerPoint copies.
    - "More options" (click to open): a staff names list for the leak check, words that are not people, branding files
      and logos, an hours file, and "Ask the column questions again". Most months you will not need these.
    Then click "Check the files".
@@ -83,6 +83,9 @@ Deleting the DeskScribe program folder does not delete these files.
 ## 6. PDF copies
 
 Word copies never need any extra software. PDF copies need LibreOffice (free) installed on the computer. If you do not have LibreOffice, leave the PDF box unticked.
+
+PowerPoint copies ("Also make PowerPoint copies") need nothing extra. Each deck is made from the Word copy and says what
+it says.
 
 ## 7. What leaves the computer
 

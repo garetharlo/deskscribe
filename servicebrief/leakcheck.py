@@ -1,6 +1,6 @@
 """Leak check: a finished report must not contain any person's name, e-mail address, phone number or personal
-folder path. It runs on the saved .docx (every part of the file, not only the visible text) and on the labels drawn
-into the charts (chart text is pixels, so we check what was passed in). Any hit stops the export.
+folder path. It runs on the saved .docx and .pptx (every part of the file, not only the visible text) and on the labels
+drawn into the charts (chart text is pixels, so we check what was passed in). Any hit stops the export.
 
 What is caught, for every name on the names list (from the readers: shift plan, timesheets, ticket person columns):
   - the full name, in any case, with extra spaces, line breaks, hyphens or dots between the parts, and split across
@@ -28,10 +28,13 @@ Hits are reported masked (first letter and length only), so the check's own mess
 from __future__ import annotations
 
 import html
+import io
 import re
 import unicodedata
 import zipfile
 from pathlib import Path
+
+from PIL import Image
 
 MIN_SURNAME = 4
 MIN_COLLAPSED = 8
@@ -124,6 +127,39 @@ def docx_texts(path: str | Path) -> list[tuple[str, str]]:
                 if a.strip() and not a.startswith(("http://schemas", "urn:schemas")):
                     out.append((f"{name} attribute", html.unescape(a)))
     return out
+
+
+_AP = re.compile(r"<a:p>.*?</a:p>", re.S)
+_AT = re.compile(r"<a:t(?: [^>]*)?>(.*?)</a:t>", re.S)
+_PICTURES = (".png", ".jpg", ".jpeg")
+
+
+def pptx_texts(path: str | Path) -> list[tuple[str, str]]:
+    """(where, text) for everything in a .pptx: what docx_texts reads in any such file (part names, text nodes,
+    attribute values: shape names, alt text, file properties), every paragraph of slides, notes, layouts and masters
+    with its runs joined (so split names are whole again), and the text kept inside pictures."""
+    out = docx_texts(path)
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            if name.endswith(".xml"):
+                for i, p in enumerate(_AP.findall(z.read(name).decode("utf-8", errors="replace"))):
+                    text = "".join(html.unescape(t) for t in _AT.findall(p))
+                    if text.strip():
+                        out.append((f"{name} paragraph {i + 1}", text))
+            elif name.lower().endswith(_PICTURES):
+                with Image.open(io.BytesIO(z.read(name))) as im:
+                    out += [(f"{name} picture text", f"{k} {v}") for k, v in im.info.items() if isinstance(v, str)]
+                    out += [(f"{name} picture tag", str(v)) for v in im.getexif().values()]
+    return out
+
+
+def check_pptx(path: str | Path, names, allowed=()) -> list[str]:
+    """Leak hits in a .pptx. A part nothing here can read (a thumbnail, an embedded file, printer settings) is a hit
+    too: what cannot be checked is not handed out."""
+    with zipfile.ZipFile(path) as z:
+        unread = [n for n in z.namelist() if not (n.endswith((".xml", ".rels")) or
+                  (n.startswith("ppt/media/") and n.lower().endswith(_PICTURES)))]
+    return [f"a part that cannot be checked: {n}" for n in unread] + find_leaks(pptx_texts(path), names, list(allowed))
 
 
 # ----------------------------------------------------------------------------------------------------------------

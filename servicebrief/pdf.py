@@ -79,11 +79,13 @@ def visible_texts(docx_path: Path) -> list[str]:
     d = Document(str(docx_path))
     out = [p.text for p in d.paragraphs]
     for t in d.tables:
-        seen = set()  # a merged cell shows up once per row/column it spans: count it once
+        # a merged cell shows up once per row/column it spans: count it once. The element itself is kept, not its
+        # id(): a freed element's id is given to the next one, which would then be skipped.
+        seen = set()
         for row in t.rows:
             for c in row.cells:
-                if id(c._tc) not in seen:
-                    seen.add(id(c._tc))
+                if c._tc not in seen:
+                    seen.add(c._tc)
                     out.append(c.text)
     for sec in d.sections:
         out += [p.text for p in sec.footer.paragraphs]

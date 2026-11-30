@@ -2,7 +2,7 @@
 
     python -m servicebrief.batch --tickets T --month YYYY-MM --names N --out DIR
         [--hours H] [--sla-dir D] [--notes-dir D] [--branding-dir D] [--history D] [--client C ...] [--allow W ...]
-        [--commentary none|rules|cloud|local] [--language en|de] [--model M] [--local-url U]
+        [--commentary none|rules|cloud|local] [--language en|de] [--model M] [--local-url U] [--pdf] [--pptx]
 
 Which clients: every client with tickets opened or resolved in the month (the single report's rule); every
 client named by an SLA settings file in --sla-dir that is not in the export at all (so a missing client shows up
@@ -36,6 +36,7 @@ from servicebrief import commentary as commentary_mod
 from servicebrief import facts as facts_mod
 from servicebrief import branding as branding_mod
 from servicebrief import pdf as pdf_mod
+from servicebrief import slides as slides_mod
 from servicebrief import figures, history, hours_figures, leakcheck, notes, report, sla_settings
 from servicebrief.wording import check_language, tr
 
@@ -60,6 +61,8 @@ ADVICE = {
                            "client in the export, or run them one at a time with --client and a different --out.",
     "PDF problem": "The Word copies were fine but the PDF failed a check; see the details. Nothing was kept for "
                    "this client: run it again, or without --pdf.",
+    "PowerPoint problem": "The Word copies were fine but the PowerPoint copy failed a check; see the details. Nothing "
+                          "was kept for this client: run it again, or without --pptx.",
     "unexpected fault": "Something went wrong that the tool does not expect: report it with the details.",
 }
 
@@ -88,6 +91,8 @@ def _kind(e: Exception) -> str:
         return "SLA settings problem"
     if isinstance(e, pdf_mod.PdfError):
         return "PDF problem"
+    if isinstance(e, slides_mod.SlidesError):
+        return "PowerPoint problem"
     if isinstance(e, branding_mod.BrandingError):
         return "branding problem"
     if isinstance(e, notes.NotesError):
@@ -163,7 +168,7 @@ def _notes_files(folder: Path | None, month: str, lang: str = "en") -> tuple[dic
 
 def run(tickets, month: str, names_path, out_dir, hours=None, sla_dir=None, notes_dir=None, history_dir=None,
         clients=None, allow=(), commentary="rules", language="en", model=None, local_url=None,
-        make_commentator=None, log=print, branding_dir=None, pdf=False) -> tuple[list[Row], Path]:
+        make_commentator=None, log=print, branding_dir=None, pdf=False, pptx=False) -> tuple[list[Row], Path]:
     """Build every client's reports; returns the rows and the summary sheet's path.
     make_commentator(client) -> Commentator, for tests (default: a new one per client with the given settings)."""
     history._check_month(month)
@@ -266,7 +271,8 @@ def run(tickets, month: str, names_path, out_dir, hours=None, sla_dir=None, note
                                            sla_settings=sla[0], allow=list(allow),
                                            notes_path=nts[0] if nts else None, history_dir=history_dir,
                                            commentator=com, branding=brands[0] if brands else None,
-                                           **({"pdf": True} if pdf else {}))
+                                           **({"pdf": True} if pdf else {}),
+                                           **({"pptx": True} if pptx else {}))
             except BaseException:
                 _remove_old(out_dir, slug, month)  # nothing of a failed client is left (the charts folder too)
                 raise
@@ -282,9 +288,10 @@ def run(tickets, month: str, names_path, out_dir, hours=None, sla_dir=None, note
             row.details = _short(e)
             continue
         row.client_copy, row.internal_copy = done["client"].name, done["internal"].name
-        if "client_pdf" in done:
-            row.client_copy += " + PDF"
-            row.internal_copy += " + PDF"
+        for kind, words in (("pdf", " + PDF"), ("pptx", " + PowerPoint")):
+            if f"client_{kind}" in done:
+                row.client_copy += words
+                row.internal_copy += words
         r = com.result
         if r is not None:
             if r.fallback:
@@ -327,6 +334,7 @@ def _remove_old(out_dir: Path, slug: str, month: str) -> None:
     for copy in report.COPIES:
         (out_dir / f"{slug}_{month}_{copy}.docx").unlink(missing_ok=True)
         (out_dir / f"{slug}_{month}_{copy}.pdf").unlink(missing_ok=True)
+        (out_dir / f"{slug}_{month}_{copy}.pptx").unlink(missing_ok=True)
     charts = out_dir / f"{slug}_{month}_charts"
     if charts.is_dir() and not charts.is_symlink():
         shutil.rmtree(charts)
@@ -405,6 +413,7 @@ def main(argv=None) -> int:
     ap.add_argument("--sla-dir", help="folder of SLA settings files (one per client, any file name)")
     ap.add_argument("--notes-dir", help="folder of notes files (matched by their Client: and Month: lines)")
     ap.add_argument("--pdf", action="store_true", help="also a PDF of each copy (LibreOffice, free)")
+    ap.add_argument("--pptx", action="store_true", help="also a PowerPoint copy of each report")
     ap.add_argument("--branding-dir", help="folder of branding files (one per client, matched by their client line)")
     ap.add_argument("--history", help="month history folder (as for the single report)")
     ap.add_argument("--client", action="append", help="only this client (repeat for more)")
@@ -419,7 +428,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         rows, sheet = run(a.tickets, a.month, a.names, a.out, hours=a.hours, sla_dir=a.sla_dir,
-                          notes_dir=a.notes_dir, history_dir=a.history, branding_dir=a.branding_dir, pdf=a.pdf, clients=a.client, allow=a.allow,
+                          notes_dir=a.notes_dir, history_dir=a.history, branding_dir=a.branding_dir, pdf=a.pdf,
+                          pptx=a.pptx, clients=a.client, allow=a.allow,
                           commentary=a.commentary, language=a.language, model=a.model, local_url=a.local_url)
     except (ValueError, OSError, figures.InvalidTickets, leakcheck.LeakFound, pdf_mod.PdfError) as e:
         print(f"Stopped: {e}")

@@ -508,6 +508,13 @@ DE: dict[str, str] = {
         "Laufzeit, nicht Arbeitsstunden: Die Einsparung an Arbeitszeit ist kleiner und muss mit dem Team geprüft "
         "werden."
     ),
+    # PowerPoint copies (slides.py)
+    "{title} (continued)": "{title} (Fortsetzung)",
+    "PowerPoint problem": "Problem mit PowerPoint",
+    "The Word copies were fine but the PowerPoint copy failed a check; see the details. Nothing was kept for this "
+    "client: run it again, or without --pptx.":
+        "Die Word-Fassungen waren in Ordnung, aber die PowerPoint-Fassung hat eine Prüfung nicht bestanden; siehe "
+        "Einzelheiten. Für diesen Kunden wurde nichts behalten: erneut ausführen, oder ohne --pptx.",
 }
 
 

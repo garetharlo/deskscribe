@@ -51,6 +51,7 @@ def build(py: Path) -> Path:
         "--paths", str(ROOT),
         "--collect-submodules", "servicebrief",
         "--collect-data", "servicebrief",          # the column maps (*.json)
+        "--collect-data", "pptx",                  # the empty presentation python-pptx starts from
         "--exclude-module", "pytest", "--exclude-module", "tkinter",
     ]
     subprocess.run(cmd, check=True, cwd=ROOT)

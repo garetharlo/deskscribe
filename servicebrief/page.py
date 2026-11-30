@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from servicebrief import batch, commentary as commentary_mod, figures, leakcheck
 from servicebrief import pdf as pdf_mod
+from servicebrief import slides as slides_mod
 from servicebrief import remember as remember_mod
 from servicebrief import branding as branding_mod, settings_edit, sla_settings
 from servicebrief.readers import mapped, matching
@@ -57,11 +58,13 @@ COMMENTARY = (("rules", "Written by fixed rules (no AI)"), ("none", "Leave empty
 IMAGES = (".png", ".jpg", ".jpeg")
 TYPES = {".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
          ".pdf": "application/pdf",
+         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
          ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
          ".zip": "application/zip"}
 RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{d}{i}" for d in ("COM", "LPT") for i in range(1, 10)}
 RUN_ID = re.compile(r"\d{8}-\d{6}(?:-\d+)?")
-STOP_ERRORS = (ReaderStop, ValueError, OSError, figures.InvalidTickets, leakcheck.LeakFound, pdf_mod.PdfError)
+STOP_ERRORS = (ReaderStop, ValueError, OSError, figures.InvalidTickets, leakcheck.LeakFound, pdf_mod.PdfError,
+               slides_mod.SlidesError)
 CLOUD_NOTE = commentary_mod.CLOUD_PRIVACY.replace("With --commentary cloud,", "With Claude (cloud),")
 _lock = threading.Lock()  # one run is made at a time
 
@@ -184,6 +187,7 @@ def check_files(work: Path, store: Path, fields) -> str:
         local_url, local_model = _text(fields, "local_url"), _text(fields, "local_model")
         commentary_mod.check_local_settings(local_url, local_model)
     pdf = _text(fields, "pdf") == "1"
+    pptx = _text(fields, "pptx") == "1"
     ask_again = _text(fields, "ask_again") == "1"
     allow = [w.strip() for w in _text(fields, "allow").splitlines() if w.strip()]
     export = _files(fields, "export")
@@ -209,8 +213,8 @@ def check_files(work: Path, store: Path, fields) -> str:
     run = new_run(work)
     inputs = run / "inputs"
     state: dict = {"stage": "new", "tool": tool, "export_lang": export_lang, "month": month,
-                   "language": language, "commentary": com, "pdf": pdf, "allow": allow, "dirs": {}, "log": [],
-                   "local_url": local_url, "local_model": local_model,
+                   "language": language, "commentary": com, "pdf": pdf, "pptx": pptx, "allow": allow, "dirs": {},
+                   "log": [], "local_url": local_url, "local_model": local_model,
                    "store": str(store), "remember": _text(fields, "remember") == "1"}
     write_state(run, state)
     export_path = save_upload(inputs, export[0][0], export[0][1])
@@ -520,6 +524,8 @@ PAGE_ADVICE = {
                            "client in the export, or make the two clients in separate runs (untick one).",
     "PDF problem": "The Word copies were fine but the PDF failed a check; see the details. Nothing was kept for "
                    "this client: start again, or without PDF copies.",
+    "PowerPoint problem": "The Word copies were fine but the PowerPoint copy failed a check; see the details. Nothing "
+                          "was kept for this client: start again, or without PowerPoint copies.",
 }
 PAGE_DETAILS = {"no SLA folder given (--sla-dir)": "no SLA settings files were chosen",
                 "no SLA settings file in the SLA folder names this client":
@@ -583,14 +589,14 @@ def make_reports(run: Path, picked: list[int], choices: dict[int, str] | None = 
     rows, sheet = batch.run(state["common"], state["month"], state["names_file"], reports,
                             hours=state.get("hours"), sla_dir=_folders_for_run(d, extra, "sla"),
                             notes_dir=d.get("notes"), branding_dir=_folders_for_run(d, extra, "branding"),
-                            pdf=state["pdf"], clients=chosen,
+                            pdf=state["pdf"], pptx=state.get("pptx", False), clients=chosen,
                             allow=state.get("allow", []),
                             commentary=state["commentary"], language=state["language"], log=lines.append,
                             model=state.get("local_model") or None, local_url=state.get("local_url") or None)
     zip_path = run / f"everything_{state['month']}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(reports.iterdir()):
-            if p.is_file() and p.suffix.lower() in (".docx", ".pdf", ".xlsx"):
+            if p.is_file() and p.suffix.lower() in (".docx", ".pdf", ".pptx", ".xlsx"):
                 z.write(p, p.name)
     # only now, with the reports made, is a remembered file replaced: a failed run asks again and changes nothing
     said = list(state.get("remember_said", []))
@@ -716,7 +722,7 @@ def kept_choices(fields) -> dict:
     k = {"tool": _text(fields, "tool"), "export_lang": _text(fields, "export_lang", "en"),
          "month": _text(fields, "month"), "language": _text(fields, "language", "en"),
          "commentary": _text(fields, "commentary", "rules"), "pdf": _text(fields, "pdf") == "1",
-         "allow": _text(fields, "allow"), "ask_again": _text(fields, "ask_again") == "1",
+         "pptx": _text(fields, "pptx") == "1", "allow": _text(fields, "allow"), "ask_again": _text(fields, "ask_again") == "1",
          "local_url": _text(fields, "local_url"), "local_model": _text(fields, "local_model"),
          "remember": _text(fields, "remember") == "1"}
     if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", k["month"]):
@@ -727,6 +733,7 @@ def kept_choices(fields) -> dict:
 def keep_from_state(state: dict) -> dict:
     return {"tool": state["tool"], "export_lang": state["export_lang"], "month": state["month"],
             "language": state["language"], "commentary": state["commentary"], "pdf": state["pdf"],
+            "pptx": state.get("pptx", False),
             "allow": "\n".join(state.get("allow", [])), "ask_again": state.get("ask_again", False),
             "local_url": state.get("local_url", ""), "local_model": state.get("local_model", ""),
             "remember": state.get("remember", True)}
@@ -848,7 +855,7 @@ def screen1(token: str, message: str = "", keep: dict | None = None, store: Path
 <div class="field"><label>Local model's address <input type=text name=local_url value="{e(k.get("local_url", ""))}" placeholder="{e(commentary_mod.DEFAULT_LOCAL_URL)}"></label></div>
 <div class="field"><label>Local model's name <input type=text name=local_model value="{e(k.get("local_model", ""))}" placeholder="{e(commentary_mod.DEFAULT_LOCAL_MODEL)}"></label></div></div>
 <div class="hint">Leave a box empty to use what it shows in grey. An address that is not this computer (127.0.0.1 or localhost) means the figures table is sent to that computer; the next screen says so before anything is sent.</div></div></div>
-<div class="field"><div class="choices"><label><input type=checkbox name=pdf value=1{" checked" if k.get("pdf") else ""}>Also make PDF copies (needs LibreOffice)</label></div></div></div>
+<div class="field"><div class="choices"><label><input type=checkbox name=pdf value=1{" checked" if k.get("pdf") else ""}>Also make PDF copies (needs LibreOffice)</label><label><input type=checkbox name=pptx value=1{" checked" if k.get("pptx") else ""}>Also make PowerPoint copies</label></div></div></div>
 <details class="more"{more_open}><summary><b>More options</b> &nbsp;&middot;&nbsp; staff names list, words that are not people, branding, hours file, ask the column questions again</summary>
 <div class="field"><label>Staff names list for the leak check (.txt, one name per line) <input type=file name=names_file></label>
 <div class="hint">The names found in the export are always added. If there are no names at all, nothing is made. With "Remember ... for next month" ticked above, this list is stored on this computer in {e(str(store.resolve()))}.</div></div>
@@ -1114,7 +1121,8 @@ def _file_label(name: str) -> str:
     kind = "Internal copy" if "_internal." in name else "Client copy" if "_client." in name else ""
     if not kind:
         return name
-    return f'{kind} ({"PDF" if name.lower().endswith(".pdf") else "Word"})'
+    words = {".pdf": "PDF", ".pptx": "PowerPoint"}.get(Path(name).suffix.lower(), "Word")
+    return f"{kind} ({words})"
 
 
 def _links(run_id: str, names: list[str]) -> str:
@@ -1143,10 +1151,9 @@ def screen3(run: Path, state: dict) -> bytes:
         files = []
         for key in ("client_copy", "internal_copy"):
             if r[key]:
-                docx = r[key].split(" + PDF")[0]
+                docx, *others = r[key].split(" + ")
                 files.append(docx)
-                if r[key].endswith(" + PDF"):
-                    files.append(docx[:-5] + ".pdf")
+                files += [docx[:-5] + {"PDF": ".pdf", "PowerPoint": ".pptx"}[o] for o in others]
         what = PAGE_ADVICE.get(r["problem"], r["advice"] or "")
         warn = "; ".join(r["warnings"])
         details = PAGE_DETAILS.get(r["details"], r["details"])

@@ -267,6 +267,26 @@ prints the output path. Chart pictures go to a folder `<out stem>_charts` next t
   does not add any); XMP metadata is not leak-checked (LibreOffice does not write it). Each PDF takes about
   15-30 s on a laptop.
 
+## PowerPoint copies
+- Off unless asked for: `--pptx` on the single report and the many-clients run, or the page's tick box. Also makes
+  `<name>_client.pptx` and `<name>_internal.pptx` (`servicebrief/slides.py`, python-pptx). Neither LibreOffice nor
+  PowerPoint is needed, and PDF copies are a separate choice.
+- Each deck is made from the finished Word copy and from nothing else: the module never sees the tickets, hours,
+  notes or settings. So the client deck holds only what the client Word copy holds.
+- All of the Word copy goes in, in its order: cover, every paragraph and bullet (empty commentary boxes too), every
+  table and chart, logos and footer, in its fonts and colours. A section starts a new slide; what does not fit goes on
+  to a slide titled "... (continued)", with a table's header row repeated. Text is never shrunk. Not carried over:
+  Word's page layout, including the "compact" branding template (slides always use the same margins and sizes).
+- Checked before the deck gets its name: every word of the Word copy is on a slide, every text on a slide is a piece
+  of the Word copy's text (plus "(continued)"), the pictures are the same, there are no speaker notes, and the leak
+  check passes on every part of the file (slides, alt text, shape names, file properties, text inside pictures; a part
+  it cannot read is a hit). Any failure removes everything that run made for the client.
+- The file properties say "DeskScribe" as author and last editor; the empty template's thumbnail, printer settings and
+  application properties are removed.
+- Known limits: the room for text is estimated with a wider font than the report's, so some slides have space to
+  spare; a short sentence or a commentary can land on a slide of its own. Looked at in LibreOffice, not in Microsoft
+  PowerPoint.
+
 ## Where the hours go (Step 14)
 - Section 4a, after Backlog, in both copies: the elapsed-time note, the effort chart (share of elapsed time and of
   tickets per category, with the running total), the sentence on the top 10, the table by category (top 10, all
