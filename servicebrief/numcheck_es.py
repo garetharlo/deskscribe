@@ -367,6 +367,9 @@ def _no_targets(c, resolution_only):
     kinds = ("target.resolution",) if resolution_only else ("target.resolution", "target.response")
     if any(k.startswith(kinds) for k in c.facts):
         c.reasons.append("says there are no targets, but targets are set")
+    elif "priorities" not in c.facts or any(k.startswith("opened") for k in c.facts):
+        # target facts exist only in the service levels section: elsewhere their absence proves nothing
+        c.reasons.append("says there are no targets, which only the service levels figures can show")
 
 
 # -- most ------------------------------------------------------------------------------------------------------------

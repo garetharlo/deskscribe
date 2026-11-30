@@ -734,6 +734,8 @@ _REASON_RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple((re.compile(p)
      lambda m: "afirma que algo es lo más frecuente, pero las cifras no lo muestran"),
     (r"^says there are no targets, but targets are set$",
      lambda m: "dice que no hay objetivos, pero sí hay objetivos fijados"),
+    (r"^says there are no targets, which only the service levels figures can show$",
+     lambda m: "dice que no hay objetivos, lo que solo pueden mostrar las cifras de niveles de servicio"),
     (r"^says there are too few tickets, but the figures do not show that$",
      lambda m: "dice que hay muy pocos tickets, pero las cifras no lo muestran"),
     (r"^says this is the only month with figures, but it is not$",

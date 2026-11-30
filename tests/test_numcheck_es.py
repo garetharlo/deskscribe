@@ -198,8 +198,12 @@ def test_small_number_words_are_read_and_checked(word, number):
 def test_one_ticket_and_no_ticket_are_checked():
     ok("Se abrió un ticket.", [Fact("opened", 1, "count")])
     bad("Se abrió un ticket.", [Fact("opened", 5, "count")])
-    ok("No se han indicado objetivos SLA para este cliente.", [])
-    bad("No se han indicado objetivos SLA para este cliente.", [Fact("target.response", 90.0, "pct")])
+    levels = [Fact("priorities", 4, "count")]  # the service levels section, with no target set
+    ok("No se han indicado objetivos SLA para este cliente.", levels)
+    bad("No se han indicado objetivos SLA para este cliente.", levels + [Fact("target.response", 90.0, "pct")])
+    # other sections never hold target facts, so their absence there proves nothing
+    bad("No se han indicado objetivos SLA para este cliente.", [Fact("opened", 5, "count")])
+    bad("No se han indicado objetivos SLA para este cliente.", levels + [Fact("opened.P1", 5, "count")])
     bad("Ningún ticket se reabrió.", [Fact("reopened.num", 13, "count")])
 
 
