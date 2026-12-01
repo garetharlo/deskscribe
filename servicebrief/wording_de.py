@@ -748,6 +748,14 @@ _REASON_RULES: tuple[tuple[re.Pattern[str], object], ...] = (
         ),
     ),
     (
+        re.compile(r"^says the other priorities met their (resolution|response) target, "
+                   r"but none had enough tickets to say$"),
+        lambda m: (
+            f"sagt, die anderen Prioritäten hätten ihr {_target_kind_de(m.group(1))} erreicht, "
+            "für keine gibt es aber genug Tickets, um das zu sagen"
+        ),
+    ),
+    (
         re.compile(r"^says the other priorities met their (resolution|response) target, but (.+) did not$"),
         lambda m: (
             f"sagt, die anderen Prioritäten hätten ihr {_target_kind_de(m.group(1))} erreicht, "

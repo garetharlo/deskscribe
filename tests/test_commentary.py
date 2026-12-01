@@ -468,3 +468,34 @@ def test_cli_commentary_none_end_to_end(tmp_path, monkeypatch, capsys):
     paragraphs = [p.text for p in Document(str(client)).paragraphs]
     assert report.DRAFT_LINE["none"] in paragraphs
     assert paragraphs.count(report.PLACEHOLDER) == 6  # Step 14: plus "Where the hours go"
+
+
+def _targeted(**rates):
+    """Service levels facts for P1 and P2 with targets: a number is a rate, None is too few tickets for one."""
+    facts = [Fact("sla_resolution", 80.0, "pct", ""), Fact("target.resolution", 90.0, "pct", "")]
+    for pr, rate in rates.items():
+        facts.append(Fact(f"target.resolution.{pr}", 90.0, "pct", ""))
+        if rate == "no tickets":
+            continue
+        facts.append(Fact(f"sla_resolution.{pr}.den", 3 if rate is None else 40, "count", ""))
+        if rate is not None:
+            facts.append(Fact(f"sla_resolution.{pr}", rate, "pct", ""))
+    return facts
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_no_priority_is_said_to_have_met_its_target_when_all_are_too_small(lang):
+    facts = _targeted(P1=None, P2=None)
+    text = " ".join(cm._service_level_rules(facts, lang))
+    assert "met their" not in text and "erreicht" not in text
+    claim = {"en": "The other priorities with a target met their resolution target.",
+             "de": "Die anderen Prioritäten mit Ziel haben ihr Lösungsziel erreicht."}[lang]
+    assert cm.numcheck.check_sentence(claim, facts, lang)  # nor may a model say it
+
+
+@pytest.mark.parametrize("lang, words", [("en", "P1 met its resolution target."),
+                                         ("de", "P1 hat ihr Lösungsziel erreicht.")])
+def test_a_priority_with_no_ticket_is_not_counted_as_met(lang, words):
+    facts = _targeted(P1=95.0, P2="no tickets")
+    out = cm._service_level_rules(facts, lang)
+    assert out[-1] == words and cm.numcheck.check_sentence(words, facts, lang) == []

@@ -691,8 +691,8 @@ STEPS = ("Your files", "Clients", "Reports ready")
 def page(title: str, body: str, step: int | None = None, heading: str = "", lead: str = "",
          away: bool = False) -> bytes:
     """One screen: the DeskScribe bar, the step bar (when step is given), a heading, a lead line and the body.
-    `lead` is HTML the caller has already escaped. `away`: the local model's address is another computer, so the
-    "Stays on this computer" badge is not shown."""
+    `lead` is HTML the caller has already escaped. `away`: figures leave this computer (Claude, or a local model
+    elsewhere), so the "Stays on this computer" badge is not shown."""
     e = html.escape
     steps = ""
     if step is not None:
@@ -755,11 +755,17 @@ def _model_away(choices: dict) -> bool:
         return True
 
 
-# Screen 1 only (the form's oninput): the badge and the choice's name follow what is typed, as _model_away does
+def _sends_out(choices: dict) -> bool:
+    """True when this choice sends figures off this computer: Claude (cloud), or a local model that is elsewhere."""
+    return choices.get("commentary") == "cloud" or _model_away(choices)
+
+
+# Screen 1 only (the form's oninput): the badge and the choice's name follow what is picked and typed, as
+# _sends_out and _model_away do
 AWAY_JS = (r"var u=this.local_url.value.trim(),m=u.match(/^https?:\/\/(\[[^\]]*\]|[^\/:]*)/i),"
            r"h=m?m[1].toLowerCase().replace(/^\[|\]$/g,'').replace(/\.+$/,''):'',"
            r"away=this.commentary.value==='local'&&u!==''&&!(h==='127.0.0.1'||h==='localhost'||h==='::1'||"
-           r"h.endsWith('.localhost'));document.querySelector('.lock').hidden=away;"
+           r"h.endsWith('.localhost'));document.querySelector('.lock').hidden=away||this.commentary.value==='cloud';"
            r"document.getElementById('local-name').textContent=away?'Model on another computer':'Model on this laptop'")
 
 
@@ -870,7 +876,7 @@ team called "Berger"). Each word you add here is not treated as a name.</div></d
 </details>
 <div class="go"><button type=submit>Check the files &rarr;</button><span class="small">Takes a few seconds. Nothing is made yet.</span></div>
 </form>{_new_settings(token)}{listing}"""
-    return page("DeskScribe: your files", body, step=0, heading="Your files", away=away,
+    return page("DeskScribe: your files", body, step=0, heading="Your files", away=_sends_out(k),
                 lead="Drop in this month's ticket export. Everything stays on this computer unless you choose Claude below "
                      "or give the local model an address on another computer.")
 
@@ -1066,7 +1072,7 @@ def screen2(token: str, run: Path, state: dict, message: str = "") -> bytes:
 <div class="go"><button type=submit>Make reports &rarr;</button><a class="btn ghost" href="/">Start again</a></div></form>"""
     lead = (f'Read <b>{state["rows_read"]}</b> ticket row(s). {state["names_count"]} name(s) go into the leak check. '
             "Untick any client you do not want a report for.")
-    return page("DeskScribe: clients", body, step=1, heading="Clients", lead=lead, away=_model_away(state))
+    return page("DeskScribe: clients", body, step=1, heading="Clients", lead=lead, away=_sends_out(state))
 
 
 def _remember_card(state: dict) -> str:
@@ -1115,7 +1121,7 @@ def screen_match(token: str, run: Path, state: dict, message: str = "", given: l
     lead = (f"The export does not fully fit the {e(tool)} map. Answer these and the answers are saved for next "
             "month. Nothing is guessed.")
     return page("DeskScribe: match your columns", body, step=0, heading="Match your columns", lead=lead,
-                away=_model_away(state))
+                away=_sends_out(state))
 
 
 def _file_label(name: str) -> str:
@@ -1188,7 +1194,7 @@ def screen3(run: Path, state: dict) -> bytes:
 <p class="small" style="margin-top:14px">The files are on this computer in: {e(str(run.resolve()))}<br>{sent}</p>
 {_remember_card(state)}{logged}
 <div class="go"><a class="btn ghost" href="/">Start again</a></div>"""
-    return page("DeskScribe: done", body, step=2, heading="Reports ready", lead=lead, away=_model_away(state))
+    return page("DeskScribe: done", body, step=2, heading="Reports ready", lead=lead, away=_sends_out(state))
 
 
 # ---------------------------------------------------------------------------------------------------------------

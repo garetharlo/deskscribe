@@ -630,7 +630,12 @@ def _target_claims(low: str, facts: list[Fact], quals_named: set[str]) -> list[s
     prs = sorted(q for q in quals_named if q in PRIORITY_NAMES)
     if re.search(r"\b(?:other|anderen)\b", low) and claim == "met" and not prs:
         bad = [pr for pr in PRIORITY_NAMES if judge(pr) == "missed"]  # "the other priorities met their target"
-        return [f"says the other priorities met their {kind} target, but {', '.join(bad)} did not"] if bad else []
+        if bad:
+            return [f"says the other priorities met their {kind} target, but {', '.join(bad)} did not"]
+        verdicts = [judge(pr) for pr in PRIORITY_NAMES]
+        if "small" in verdicts and "met" not in verdicts:
+            return [f"says the other priorities met their {kind} target, but none had enough tickets to say"]
+        return []
     if re.search(_ALL, low) and claim == "met" and not prs:
         bad = [pr for pr in PRIORITY_NAMES if judge(pr) in ("missed", "small")]
         if bad:

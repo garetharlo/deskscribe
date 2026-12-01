@@ -298,13 +298,21 @@ def _service_level_rules(facts: list[Fact], lang: str) -> list[str]:
                    f"({fmt_int(den.value, lang)})." if de
                    else f"{pr} had too few tickets with a resolution SLA figure to compare with its target "
                         f"({fmt_int(den.value, lang)}).")
-    if per and not below:
-        if small:
-            out.append("Die anderen Prioritäten mit Ziel haben ihr Lösungsziel erreicht." if de
-                       else "The other priorities with a target met their resolution target.")
-        else:
+    met = [pr for pr in per if g(f"sla_resolution.{pr}")]  # only a priority with a figure can have met anything
+    if met and not below:
+        if len(met) == len(per):
             out.append("Alle Prioritäten mit Ziel haben ihr Lösungsziel erreicht." if de
                        else "Every priority with a target met its resolution target.")
+        elif len(met) + len(small) == len(per):
+            out.append("Die anderen Prioritäten mit Ziel haben ihr Lösungsziel erreicht." if de
+                       else "The other priorities with a target met their resolution target.")
+        elif len(met) == 1:  # a priority with no ticket at all: only those with a figure are named
+            out.append(f"{met[0]} hat ihr Lösungsziel erreicht." if de
+                       else f"{met[0]} met its resolution target.")
+        else:
+            names = ", ".join(met[:-1])
+            out.append(f"{names} und {met[-1]} haben ihr Lösungsziel erreicht." if de
+                       else f"{names} and {met[-1]} met their resolution target.")
     return out
 
 

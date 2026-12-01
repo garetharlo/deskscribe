@@ -175,3 +175,13 @@ def test_badge_stays_for_this_computer(server, demo_rows, url):
     for text in (request(server, "GET", f"/run/{run_id}")[2], check(server, demo_rows, local_url=url, month="x")[2],
                  request(server, "GET", "/")[2]):
         assert BADGE in text and NO_BADGE not in text and "Model on another computer</span>" not in text
+
+
+def test_no_stays_here_badge_when_claude_cloud_is_chosen(server, demo_rows):
+    run_id = location_run(check(server, demo_rows, commentary="cloud"))
+    screens = [request(server, "GET", f"/run/{run_id}")[2],
+               check(server, demo_rows, commentary="cloud", month="bad")[2]]  # screen 1 again after a stop
+    for text in screens:
+        assert NO_BADGE in text and BADGE not in text
+    assert "this.commentary.value==='cloud'" in screens[-1]  # and it follows the choice as it is clicked
+    assert BADGE in request(server, "GET", "/")[2]
