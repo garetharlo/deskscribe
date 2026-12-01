@@ -1,6 +1,7 @@
 """Build the Windows program (Step 18): out/exe/dist/DeskScribe/DeskScribe.exe plus a zip to hand out.
 
     python tools/build_exe.py
+    out/exe/venv/Scripts/python.exe tools/smoke_exe.py    (then test the built program on made-up data)
 
 Builds from a clean Python folder (out/exe/venv) holding only tools/program-requirements.txt, so nothing else
 installed on this computer (for example torch, 3.9 GB) gets into the program. Uses PyInstaller (free). One folder,

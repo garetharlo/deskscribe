@@ -34,6 +34,26 @@ was built from the vendor's public help pages. See `docs/ticket-format.md`.
 An `.xlsx` file needs its tickets on one sheet. Old `.xls` files must be saved as `.xlsx` or CSV first, and the hours
 file is still CSV only. See `docs/ticket-format.md`.
 
+## Windows program
+
+**There is no ready-made download yet.** The project has a GitHub Actions workflow
+(`.github/workflows/windows-program.yml`) that builds a Windows program, tests it with made-up data and keeps it as a
+zip, but it has not been run yet. It starts only by hand or for a version tag, and it publishes no release.
+
+Once it has run: open the repository's "Actions" tab, choose "Windows program", open a successful run and download
+`DeskScribe-windows` under "Artifacts". GitHub asks you to sign in for this, and keeps such files only for a limited
+time. The download is a zip that holds `DeskScribe-windows.zip`; extract that one too.
+
+Or build it yourself on Windows with Python 3.12 (this downloads the libraries listed in
+`tools/program-requirements.txt`); the zip is then `out/exe/DeskScribe-windows.zip`:
+
+```powershell
+python tools/build_exe.py
+```
+
+The program is **not digitally signed**, so Windows may warn ("Windows protected your PC") or a company laptop may
+block it. `docs/how-to-windows-program.md` (inside the zip as `HOW TO.txt`) says how to run it.
+
 ## Try it
 
 Needs Python 3.12. In PowerShell, from this folder:
@@ -123,7 +143,7 @@ python -m pytest
 - `docs/ticket-format.md`, `docs/hours-format.md`: input formats
 - `docs/figure-definitions.md`: how each figure is worked out
 - `docs/report-rules.md`, `docs/number-check.md`: what goes in a report and how numbers are checked
-- `tools/build_exe.py`: builds a Windows program (`docs/how-to-windows-program.md`)
+- `tools/build_exe.py` builds the Windows program; `tools/smoke_exe.py` tests the built one with made-up data
 
 Much of the code was written with AI coding assistants.
 
@@ -133,7 +153,7 @@ None of these are built or promised.
 
 **Easier to use**
 
-- A ready-made Windows download, built automatically with GitHub Actions.
+- A ready-made Windows download: the GitHub Actions workflow that builds it is added, but has not been run yet.
 
 **Inputs and accuracy**
 
