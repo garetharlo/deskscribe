@@ -66,6 +66,7 @@ def build(py: Path) -> Path:
     if size > MAX_MB:
         sys.exit(f"Stopped: the program folder is {size:.0f} MB (limit {MAX_MB}); something unwanted got in.")
     shutil.copy(ROOT / "docs" / "how-to-windows-program.md", folder / "HOW TO.txt")
+    shutil.copy(ROOT / "LICENSE", folder / "LICENSE.txt")  # the licence goes with every copy handed out
     return folder
 
 
