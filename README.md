@@ -36,11 +36,11 @@ file is still CSV only. See `docs/ticket-format.md`.
 
 ## Windows program
 
-**There is no ready-made download yet.** The project has a GitHub Actions workflow
-(`.github/workflows/windows-program.yml`) that builds a Windows program, tests it with made-up data and keeps it as a
-zip, but it has not been run yet. It starts only by hand or for a version tag, and it publishes no release.
+**There is no published release.** A GitHub Actions workflow (`.github/workflows/windows-program.yml`) builds a
+Windows program, tests it with made-up data and keeps it as a zip with that run. It starts only by hand or for a
+version tag, and it publishes no release.
 
-Once it has run: open the repository's "Actions" tab, choose "Windows program", open a successful run and download
+To download it: open the repository's "Actions" tab, choose "Windows program", open a successful run and download
 `DeskScribe-windows` under "Artifacts". GitHub asks you to sign in for this, and keeps such files only for a limited
 time. The download is a zip that holds `DeskScribe-windows.zip`; extract that one too.
 
@@ -150,10 +150,6 @@ Much of the code was written with AI coding assistants.
 ## Ideas for anyone who picks this up
 
 None of these are built or promised.
-
-**Easier to use**
-
-- A ready-made Windows download: the GitHub Actions workflow that builds it is added, but has not been run yet.
 
 **Inputs and accuracy**
 
